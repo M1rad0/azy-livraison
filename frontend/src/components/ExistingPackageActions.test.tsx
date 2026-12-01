@@ -1,13 +1,13 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { quoteAdminDeliveryPrice, rescheduleAdminDeliveryPackage, updateAdminDeliveryPackage } from '../api/admin'
+import { quoteAdminDeliveryPrice, rescheduleAdminDeliveryPackage, updateAdminDeliveryPackage, updateAdminDeliveryPackageReportDetails } from '../api/admin'
 import { quoteDeliveryPrice, rescheduleDeliveryPackage, updateDeliveryPackage, type DeliveryPricingOptions, type DeliveryPricingQuote, type DeliveryRequestKind } from '../api/client'
 import { ClientPackageDialog, packageWindowInput, type ClientPackageDraft } from './ClientPackageDialog'
 import { ExistingPackageActions, type EditablePackageContext } from './ExistingPackageActions'
 
 vi.mock('../api/admin', async (importOriginal) => ({
   ...await importOriginal<typeof import('../api/admin')>(),
-  quoteAdminDeliveryPrice: vi.fn(), rescheduleAdminDeliveryPackage: vi.fn(), updateAdminDeliveryPackage: vi.fn(),
+  quoteAdminDeliveryPrice: vi.fn(), rescheduleAdminDeliveryPackage: vi.fn(), updateAdminDeliveryPackage: vi.fn(), updateAdminDeliveryPackageReportDetails: vi.fn(),
 }))
 vi.mock('../api/client', async (importOriginal) => ({
   ...await importOriginal<typeof import('../api/client')>(),
@@ -64,6 +64,7 @@ describe('ExistingPackageActions', () => {
   beforeEach(() => {
     vi.mocked(updateDeliveryPackage).mockResolvedValue({} as Awaited<ReturnType<typeof updateDeliveryPackage>>)
     vi.mocked(updateAdminDeliveryPackage).mockResolvedValue({} as Awaited<ReturnType<typeof updateAdminDeliveryPackage>>)
+    vi.mocked(updateAdminDeliveryPackageReportDetails).mockResolvedValue({} as Awaited<ReturnType<typeof updateAdminDeliveryPackageReportDetails>>)
     vi.mocked(rescheduleDeliveryPackage).mockResolvedValue({} as Awaited<ReturnType<typeof rescheduleDeliveryPackage>>)
     vi.mocked(rescheduleAdminDeliveryPackage).mockResolvedValue({} as Awaited<ReturnType<typeof rescheduleAdminDeliveryPackage>>)
     vi.mocked(quoteDeliveryPrice).mockResolvedValue(currentQuote)
@@ -90,7 +91,7 @@ describe('ExistingPackageActions', () => {
     expect(updateDeliveryPackage).toHaveBeenCalledExactlyOnceWith('package-1', 7, {
       recipientName: 'Miora modifiée', faritra: false,
       destination: { label: 'Bureau', query: 'Ivandry, Antananarivo', latitude: -18.88, longitude: 47.52 },
-      contact: '0340000000', amountToCollectAriary: 30000, mobileMoneyPaid: true, weightKg: 2.5,
+      contact: '0340000000', amountToCollectAriary: 30000, mobileMoneyPaid: true, collectDeliveryFeeFromSeller: false, weightKg: 2.5,
       deliveryTimePreference: 'CUSTOM', desiredDeliveryTime: '22:10', desiredDeliveryEndTime: '01:15',
     }, 'client-token')
     expect(updateAdminDeliveryPackage).not.toHaveBeenCalled()
@@ -120,11 +121,49 @@ describe('ExistingPackageActions', () => {
     expect(updateAdminDeliveryPackage).toHaveBeenCalledExactlyOnceWith('package-1', 7, {
       recipientName: 'Miora', faritra: false,
       destination: { label: 'Bureau', query: 'Ivandry, Antananarivo', latitude: -18.88, longitude: 47.52 },
-      contact: '0340000000', amountToCollectAriary: 25000, mobileMoneyPaid: false, deliveryTimePreference: 'AFTERNOON',
+      contact: '0340000000', amountToCollectAriary: 25000, mobileMoneyPaid: false, collectDeliveryFeeFromSeller: false, deliveryTimePreference: 'AFTERNOON',
     }, 'admin-token')
     expect(updateDeliveryPackage).not.toHaveBeenCalled()
     expect(onSaved).toHaveBeenCalledOnce()
     expect(onClose).toHaveBeenCalledOnce()
+  })
+
+  it('réutilise le formulaire pour corriger tous les détails au compte rendu sans reprogrammer ni utiliser l’API client', async () => {
+    const correction = context()
+    correction.reportCorrection = true
+    correction.requestKind = 'EXPRESS'
+    correction.item.collectDeliveryFeeFromSeller = true
+    const onSaved = vi.fn()
+    const onClose = vi.fn()
+    render(<ExistingPackageActions context={correction} accessToken="admin-token" administration onSaved={onSaved} onClose={onClose} />)
+    const props = dialogProps()
+    expect(props.reportCorrection).toBe(true)
+    expect(props.initialValue.collectDeliveryFeeFromSeller).toBe(true)
+    await act(async () => { await props.onSave({ ...props.initialValue, recipientName: 'Miora corrigée', contact: '0321111111',
+      weightKg: '3.2', amountToCollectAriary: '27000', mobileMoneyPaid: true, faritra: true,
+      destination: { label: 'Nouveau repère', destinationQuery: 'Adresse corrigée', latitude: -18.9, longitude: 47.6 },
+      deliveryTimePreference: 'CUSTOM', desiredDeliveryTime: '00:00', desiredDeliveryEndTime: '01:30', collectDeliveryFeeFromSeller: false }) })
+    expect(updateAdminDeliveryPackageReportDetails).toHaveBeenCalledExactlyOnceWith('package-1', 7, {
+      recipientName: 'Miora corrigée', contact: '0321111111', faritra: true, amountToCollectAriary: 27000, mobileMoneyPaid: true,
+      collectDeliveryFeeFromSeller: false, weightKg: 3.2,
+      destination: { label: 'Nouveau repère', query: 'Adresse corrigée', latitude: -18.9, longitude: 47.6 },
+      deliveryTimePreference: 'CUSTOM', desiredDeliveryTime: '00:00', desiredDeliveryEndTime: '01:30',
+    }, 'admin-token')
+    expect(updateAdminDeliveryPackage).not.toHaveBeenCalled()
+    expect(updateDeliveryPackage).not.toHaveBeenCalled()
+    expect(rescheduleAdminDeliveryPackage).not.toHaveBeenCalled()
+    expect(quoteAdminDeliveryPrice).not.toHaveBeenCalled()
+    expect(onSaved).toHaveBeenCalledOnce()
+    expect(onClose).toHaveBeenCalledOnce()
+  })
+
+  it('ne permet pas d’activer le mode de correction administrative dans une interface client', async () => {
+    const clientContext = { ...context(), reportCorrection: true }
+    render(<ExistingPackageActions context={clientContext} accessToken="client-token" onSaved={vi.fn()} onClose={vi.fn()} />)
+    expect(dialogProps().reportCorrection).toBe(false)
+    await act(async () => { await dialogProps().onSave(dialogProps().initialValue) })
+    expect(updateDeliveryPackage).toHaveBeenCalledOnce()
+    expect(updateAdminDeliveryPackageReportDetails).not.toHaveBeenCalled()
   })
 
   it('laisse remonter un refus de modification sans annoncer de réussite ni fermer le formulaire', async () => {

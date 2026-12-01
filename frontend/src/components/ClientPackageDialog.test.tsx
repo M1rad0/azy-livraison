@@ -166,4 +166,43 @@ describe('ClientPackageDialog', () => {
     expect(endOfOneHourWindow('18:30')).toBe('19:30')
     expect(endOfOneHourWindow('23:00')).toBe('00:00')
   })
+
+  it('change l’instruction de récupération des frais sans modifier les montants ni recalculer le tarif', async () => {
+    const quotePrice = vi.fn().mockResolvedValue({
+      pricingZoneId: 'zone-1', pricingZoneName: 'Centre', deliveryFeeAriary: 3000,
+      distanceFromCenterMeters: 1000, pricingZoneMaxDistanceMeters: 5000, pricingPolicyVersion: 1, distanceMode: 'AIR_DISTANCE',
+    })
+    const onSave = vi.fn()
+    render(<ClientPackageDialog accessToken="token" initialValue={{ ...emptyClientPackage('fees'), recipientName: 'Miora',
+      contact: '0340000000', amountToCollectAriary: '25000', destination: { label: 'Bureau', latitude: -18.9, longitude: 47.5 },
+    }} packageNumber={1} quotePrice={quotePrice} onSave={onSave} onClose={vi.fn()} />)
+    expect(screen.getByRole('button', { name: 'Chez le destinataire' })).toHaveAttribute('aria-pressed', 'true')
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Enregistrer le colis' })).toBeEnabled())
+    const quoteCount = quotePrice.mock.calls.length
+    fireEvent.click(screen.getByRole('button', { name: 'Chez le vendeur' }))
+    expect(screen.getByRole('button', { name: 'Chez le vendeur' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByLabelText('Total à récupérer (Ar)')).toHaveValue(25000)
+    fireEvent.click(screen.getByRole('button', { name: 'Enregistrer le colis' }))
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ collectDeliveryFeeFromSeller: true, amountToCollectAriary: '25000' })))
+    expect(quotePrice).toHaveBeenCalledTimes(quoteCount)
+  })
+
+  it('corrige un express déjà dispatché avec un ancien créneau sans devis ni contrainte d’heure future', async () => {
+    const quotePrice = vi.fn().mockRejectedValue(new Error('Service actuel indisponible'))
+    const onSave = vi.fn()
+    render(<ClientPackageDialog accessToken="admin-token" initialValue={{ ...emptyClientPackage('historical'), recipientName: 'Miora',
+      contact: '0340000000', destination: { label: 'Bureau', latitude: -18.9, longitude: 47.5 },
+      desiredDeliveryTime: '00:00', desiredDeliveryEndTime: '01:00', deliveryTimePreference: 'CUSTOM',
+    }} packageNumber={1} requestKind="EXPRESS" reportCorrection quotePrice={quotePrice} onSave={onSave} onClose={vi.fn()} />)
+    expect(screen.getByLabelText('Début du créneau')).toHaveAttribute('min', '00:00')
+    expect(screen.getByRole('button', { name: 'Matin' })).toBeEnabled()
+    fireEvent.change(screen.getByLabelText('Poids (kg) · facultatif'), { target: { value: '5' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Choisir une adresse OSM' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Enregistrer le colis' }))
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ weightKg: '5', desiredDeliveryTime: '00:00',
+      destination: expect.objectContaining({ label: 'Bureau', latitude: -18.8792 }) })))
+    expect(quotePrice).not.toHaveBeenCalled()
+    expect(quoteDeliveryPrice).not.toHaveBeenCalled()
+    expect(screen.queryByText(/postérieur à maintenant/)).not.toBeInTheDocument()
+  })
 })

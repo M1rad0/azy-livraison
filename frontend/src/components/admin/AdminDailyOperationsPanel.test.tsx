@@ -1,7 +1,9 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { ClientClosureOverview, Courier, DailyOperation, DailyOperationPackage } from '../../api/admin'
+import type { ClientClosureOverview, Courier, DailyOperation, DailyOperationPackage, DeliveryRequest } from '../../api/admin'
 import { AdminDailyOperationsPanel } from './AdminDailyOperationsPanel'
+
+vi.mock('../LocationPicker', () => ({ LocationPicker: () => <span>Position confirmée sur la carte</span> }))
 
 function jsonResponse(payload: unknown, status = 200) {
   return { ok: status >= 200 && status < 300, status, json: async () => payload }
@@ -142,6 +144,71 @@ describe('AdminDailyOperationsPanel', () => {
     cleanup()
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
+  })
+
+  it.each(['NORMAL', 'EXPRESS'] as const)('corrige tous les détails %s après dispatch depuis la demande complète et conserve le tarif', async (requestKind) => {
+    let operationDay = requestKind === 'EXPRESS'
+      ? expressOnlyDayFixture({ ...packageFixture, requestKind }) : dayFixture({ ...packageFixture, requestKind })
+    const request: DeliveryRequest = {
+      id: 'request-1', ownerAccountId: 'account-1', ownerDisplayName: 'Boutique Soa', requestedDate: '2026-08-24', requestKind,
+      createdByAdministration: false, pickup: packageFixture.pickup, status: 'DISPATCHED', version: 1,
+      createdAt: '2026-08-23T12:00:00Z', updatedAt: '2026-08-24T05:00:00Z',
+      capacity: { limit: 30, current: 1, requested: 1, projected: 1, warning: false, accepted: true },
+      packages: [{ id: 'package-1', sequenceNumber: 1, recipientName: 'Rakoto complet', contact: '0320000000', faritra: false,
+        destination: { label: 'Repère détaillé', query: 'Adresse complète', latitude: -18.9, longitude: 47.5 },
+        amountToCollectAriary: 25000, mobileMoneyPaid: true, collectDeliveryFeeFromSeller: false,
+        effectiveWeightKg: 3.2, weightSource: 'PROVIDED', desiredDeliveryTime: '00:00:00', desiredDeliveryEndTime: '01:30:00', deliveryTimePreference: 'CUSTOM',
+        deliveryFeeAriary: 3000, finalDeliveryFeeAriary: 2500, deliveryFeeOverrideReason: 'Tarif convenu', status: 'DISPATCHED', version: 9,
+        createdAt: '2026-08-23T12:00:00Z', updatedAt: '2026-08-24T05:00:00Z' }],
+    }
+    const fetchMock = vi.fn().mockImplementation((input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input)
+      if (url === '/api/admin/delivery-requests/request-1') return Promise.resolve(jsonResponse(request))
+      if (url === '/api/admin/delivery-packages/package-1/report-details') {
+        const saved = JSON.parse(String(init?.body)) as { recipientName: string }
+        operationDay = { ...operationDay, packages: [{ ...operationDay.packages[0], recipientName: saved.recipientName, version: 10 }] }
+        return Promise.resolve(jsonResponse(request))
+      }
+      if (url.endsWith('/client-closures')) return Promise.resolve(jsonResponse(closureFixture(operationDay)))
+      if (url === '/api/admin/delivery-days/2026-08-24') return Promise.resolve(jsonResponse(operationDay))
+      throw new Error(`Appel inattendu : ${url}`)
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    const onChanged = vi.fn()
+    render(<AdminDailyOperationsPanel accessToken="admin-token" date="2026-08-24" couriers={couriers} onDateChange={vi.fn()} onOpenDispatch={vi.fn()} onChanged={onChanged} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Modifier le colis' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Modifier le colis' })
+    expect(within(dialog).getByLabelText('Nom du client destinataire')).toHaveValue('Rakoto complet')
+    expect(within(dialog).getByLabelText('Poids (kg) · facultatif')).toHaveValue(3.2)
+    expect(within(dialog).getByLabelText('Début du créneau')).toHaveValue('00:00')
+    expect(within(dialog).getByLabelText('Fin du créneau')).toHaveValue('01:30')
+    fireEvent.change(within(dialog).getByLabelText('Nom du client destinataire'), { target: { value: 'Destinataire corrigé' } })
+    fireEvent.change(within(dialog).getByLabelText(/Libellé \/ repère de livraison/), { target: { value: 'Nouveau repère' } })
+    fireEvent.change(within(dialog).getByLabelText('Poids (kg) · facultatif'), { target: { value: '5' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Chez le vendeur' }))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Enregistrer le colis' }))
+    await waitFor(() => expect(onChanged).toHaveBeenCalledOnce())
+    expect(fetchMock).toHaveBeenCalledWith('/api/admin/delivery-packages/package-1/report-details', expect.objectContaining({
+      method: 'PUT', body: JSON.stringify({ expectedVersion: 9, recipientName: 'Destinataire corrigé', faritra: false,
+        destination: { label: 'Nouveau repère', query: 'Adresse complète', latitude: -18.9, longitude: 47.5 },
+        contact: '0320000000', amountToCollectAriary: 25000, mobileMoneyPaid: true, collectDeliveryFeeFromSeller: true,
+        weightKg: 5, deliveryTimePreference: 'CUSTOM', desiredDeliveryTime: '00:00', desiredDeliveryEndTime: '01:30' }),
+    }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(screen.getByText('Destinataire corrigé')).toBeInTheDocument()
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/delivery-pricing/quote'))).toBe(false)
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/reschedule'))).toBe(false)
+  })
+
+  it.each(['CLIENT', 'DAY'] as const)('masque la correction des détails après clôture %s', async (scope) => {
+    const operationDay = { ...dayFixture(), status: scope === 'DAY' ? 'CLOSED' as const : 'DISPATCHED' as const }
+    const fetchMock = vi.fn().mockImplementation((input: string | URL | Request) => Promise.resolve(jsonResponse(
+      String(input).endsWith('/client-closures') ? closureFixture(operationDay, true) : operationDay,
+    )))
+    vi.stubGlobal('fetch', fetchMock)
+    render(<AdminDailyOperationsPanel accessToken="admin-token" date="2026-08-24" couriers={couriers} onDateChange={vi.fn()} onOpenDispatch={vi.fn()} onChanged={vi.fn()} />)
+    await screen.findByText('Rakoto')
+    expect(screen.queryByRole('button', { name: 'Modifier le colis' })).not.toBeInTheDocument()
   })
 
   it('downloads a closed client report as a photo without waiting for the general report', async () => {

@@ -24,7 +24,7 @@ const candidate = {
   displayName: 'Ankorondrano, Antananarivo, Madagascar', latitude: -18.88, longitude: 47.52,
 }
 // Keep exercising files generated before the window/preference columns existed.
-const headers = CLIENT_PACKAGE_CSV_COLUMNS.filter((column) => column !== 'desired_delivery_end_time' && column !== 'delivery_time_preference').join(';')
+const headers = CLIENT_PACKAGE_CSV_COLUMNS.filter((column) => column !== 'desired_delivery_end_time' && column !== 'delivery_time_preference' && column !== 'collect_delivery_fee_from_seller').join(';')
 const windowHeaders = 'recipient_name;contact;amount_to_collect_ariary;destination_query;desired_delivery_time;desired_delivery_end_time;delivery_time_preference'
 
 describe('CSV des demandes clients', () => {
@@ -51,11 +51,24 @@ describe('CSV des demandes clients', () => {
     expect(rows[0].value).toEqual({
       recipientName: 'Miora', contact: '0340000000', amountToCollectAriary: '25000',
       destination: { label: 'Bureau Ankorondrano', destinationQuery: 'Ankorondrano, Antananarivo' },
-      faritra: false, mobileMoneyPaid: false, weightKg: '1.5', desiredDeliveryTime: '14:00', desiredDeliveryEndTime: '15:30', deliveryTimePreference: 'CUSTOM',
+      faritra: false, mobileMoneyPaid: false, collectDeliveryFeeFromSeller: false, weightKg: '1.5', desiredDeliveryTime: '14:00', desiredDeliveryEndTime: '15:30', deliveryTimePreference: 'CUSTOM',
     })
     expect(rows[1].value.destination).toEqual({ label: 'Boutique Analakely', latitude: -18.9089, longitude: 47.5212 })
     expect(rows[1].value.mobileMoneyPaid).toBe(true)
+    expect(rows[1].value.collectDeliveryFeeFromSeller).toBe(true)
     expect(rows[1].value.weightKg).toBe('')
+  })
+
+  it('garde les anciens CSV compatibles et valide l’instruction facultative des frais vendeur', () => {
+    const legacy = 'recipient_name;contact;amount_to_collect_ariary;destination_query\nMiora;0340000000;25000;Analakely'
+    expect(parseClientPackageCsv(legacy)[0].value.collectDeliveryFeeFromSeller).toBe(false)
+    const header = 'recipient_name;contact;amount_to_collect_ariary;destination_query;collect_delivery_fee_from_seller'
+    for (const affirmative of ['oui', 'TRUE', '1']) {
+      const parcel = parseClientPackageCsv(`${header}\nMiora;0340000000;25000;Analakely;${affirmative}`)[0].value
+      expect(parcel.collectDeliveryFeeFromSeller).toBe(true)
+      expect(parcel.amountToCollectAriary).toBe('25000')
+    }
+    expect(() => parseClientPackageCsv(`${header}\nMiora;0340000000;25000;Analakely;peut-être`)).toThrow(ClientPackageCsvFailure)
   })
 
   it('accepte un CSV séparé par virgules, cellules multilignes et guillemets échappés', () => {

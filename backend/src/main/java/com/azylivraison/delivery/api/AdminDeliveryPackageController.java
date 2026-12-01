@@ -24,4 +24,10 @@ public class AdminDeliveryPackageController {
             @Valid @RequestBody RescheduleDeliveryPackageRequest request, @AuthenticationPrincipal Jwt jwt) {
         return service.reschedulePackage(id, null, UUID.fromString(jwt.getClaimAsString("accountId")), request);
     }
+
+    @PutMapping("/{id}/report-details")
+    public DeliveryRequestResponse updateReportDetails(@PathVariable UUID id,
+            @Valid @RequestBody UpdateDeliveryPackageRequest request, @AuthenticationPrincipal Jwt jwt) {
+        return service.updateReportDetails(id, UUID.fromString(jwt.getClaimAsString("accountId")), request);
+    }
 }

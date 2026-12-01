@@ -42,7 +42,8 @@ public record DispatchPackageResponse(
         Long timeSurchargeAriary,
         BigDecimal effectiveWeightKg,
         Location destination,
-        com.azylivraison.delivery.domain.DeliveryTimePreference deliveryTimePreference) {
+        com.azylivraison.delivery.domain.DeliveryTimePreference deliveryTimePreference,
+        boolean collectDeliveryFeeFromSeller) {
 
     static DispatchPackageResponse from(DispatchPackageOutcome outcome) {
         return new DispatchPackageResponse(
@@ -79,6 +80,6 @@ public record DispatchPackageResponse(
                 outcome.pricingSnapshot().weightSurchargeAriary(),
                 outcome.pricingSnapshot().timeSurchargeAriary(),
                 outcome.effectiveWeightKg(),
-                outcome.destination(), outcome.deliveryTimePreference());
+                outcome.destination(), outcome.deliveryTimePreference(), outcome.collectDeliveryFeeFromSeller());
     }
 }

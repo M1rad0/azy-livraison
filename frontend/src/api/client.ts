@@ -134,6 +134,7 @@ export interface DeliveryPackageRecord {
   contact: string
   amountToCollectAriary: number
   mobileMoneyPaid: boolean
+  collectDeliveryFeeFromSeller?: boolean
   desiredDeliveryTime?: string | null
   desiredDeliveryEndTime?: string | null
   desiredDeliveryEndsNextDay?: boolean
@@ -243,6 +244,7 @@ export interface CreateDeliveryPackageInput {
   contact: string
   amountToCollectAriary: number
   mobileMoneyPaid: boolean
+  collectDeliveryFeeFromSeller?: boolean
   weightKg?: number
   desiredDeliveryTime?: string
   desiredDeliveryEndTime?: string

@@ -27,9 +27,21 @@ public record DispatchSourcePackage(
         BigDecimal effectiveWeightKg,
         LocalTime desiredDeliveryTime,
         LocalTime desiredDeliveryEndTime,
-        DeliveryTimePreference deliveryTimePreference) {
+        DeliveryTimePreference deliveryTimePreference,
+        Boolean collectDeliveryFeeFromSeller) {
+
+    public DispatchSourcePackage(UUID packageId, UUID deliveryRequestId, UUID ownerAccountId,
+            String serviceClientName, LocalDate requestedDate, Location pickup, String recipientName,
+            boolean faritra, Location destination, String contact, long amountToCollectAriary,
+            boolean mobileMoneyPaid, DeliveryPricingSnapshot pricingSnapshot, BigDecimal effectiveWeightKg,
+            LocalTime desiredDeliveryTime, LocalTime desiredDeliveryEndTime, DeliveryTimePreference deliveryTimePreference) {
+        this(packageId, deliveryRequestId, ownerAccountId, serviceClientName, requestedDate, pickup, recipientName,
+                faritra, destination, contact, amountToCollectAriary, mobileMoneyPaid, pricingSnapshot,
+                effectiveWeightKg, desiredDeliveryTime, desiredDeliveryEndTime, deliveryTimePreference, false);
+    }
 
     public DispatchSourcePackage {
+        collectDeliveryFeeFromSeller = Boolean.TRUE.equals(collectDeliveryFeeFromSeller);
         if (deliveryTimePreference == null) deliveryTimePreference = desiredDeliveryTime == null ? DeliveryTimePreference.NONE : DeliveryTimePreference.CUSTOM;
         if (desiredDeliveryTime != null && desiredDeliveryEndTime == null) desiredDeliveryEndTime = desiredDeliveryTime.plusHours(1);
     }

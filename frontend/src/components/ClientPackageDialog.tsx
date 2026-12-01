@@ -18,6 +18,7 @@ export interface ClientPackageDraft {
   contact: string
   amountToCollectAriary: string
   mobileMoneyPaid: boolean
+  collectDeliveryFeeFromSeller?: boolean
   weightKg: string
   desiredDeliveryTime: string
   desiredDeliveryEndTime?: string
@@ -43,6 +44,7 @@ export function emptyClientPackage(localId: string): ClientPackageDraft {
     contact: '',
     amountToCollectAriary: '0',
     mobileMoneyPaid: false,
+    collectDeliveryFeeFromSeller: false,
     weightKg: '',
     desiredDeliveryTime: '',
     pricingQuote: undefined,
@@ -79,6 +81,7 @@ export function ClientPackageDialog({
   requestKind = 'NORMAL',
   geocodingClientAccountId,
   quotePrice,
+  reportCorrection = false,
   onSave,
   onClose,
 }: {
@@ -87,6 +90,7 @@ export function ClientPackageDialog({
   packageNumber: number
   requestKind?: DeliveryRequestKind
   geocodingClientAccountId?: string
+  reportCorrection?: boolean
   quotePrice?: (
     destination: Parameters<typeof quoteDeliveryPrice>[0],
     signal: AbortSignal,
@@ -102,6 +106,7 @@ export function ClientPackageDialog({
   const [quoteError, setQuoteError] = useState<{ message: string; outside: boolean }>()
   const [saving, setSaving] = useState(false)
   const expressMinimum = nextMinuteInAntananarivo()
+  const requireFutureWindow = requestKind === 'EXPRESS' && !reportCorrection
   const preference = value.deliveryTimePreference ?? (value.desiredDeliveryTime ? 'CUSTOM' : 'NONE')
   const preset = preference === 'MORNING' || preference === 'AFTERNOON'
   const desiredDeliveryEndTime = preset ? preference === 'MORNING' ? '12:00' : '23:59'
@@ -124,6 +129,11 @@ export function ClientPackageDialog({
   }, [onClose, saving])
 
   useEffect(() => {
+    if (reportCorrection) {
+      setQuoteBusy(false)
+      setQuoteError(undefined)
+      return
+    }
     if (!confirmed(value.destination)) {
       setQuoteBusy(false)
       setQuoteError(undefined)
@@ -166,7 +176,7 @@ export function ClientPackageDialog({
     })
 
     return () => controller.abort()
-  }, [accessToken, packageNumber, quotePrice, requestKind, value.destination.latitude, value.destination.longitude, value.destination.label, value.destination.destinationQuery, value.weightKg, value.desiredDeliveryTime, value.desiredDeliveryEndTime, value.deliveryTimePreference])
+  }, [accessToken, packageNumber, quotePrice, reportCorrection, requestKind, value.destination.latitude, value.destination.longitude, value.destination.label, value.destination.destinationQuery, value.weightKg, value.desiredDeliveryTime, value.desiredDeliveryEndTime, value.deliveryTimePreference])
 
   async function save() {
     if (saving) return
@@ -190,11 +200,11 @@ export function ClientPackageDialog({
       setError('Confirmez le lieu de livraison sur la carte.')
       return
     }
-    if (quoteBusy) {
+    if (!reportCorrection && quoteBusy) {
       setError('Attendez le calcul du tarif de livraison.')
       return
     }
-    if (!value.pricingQuote) {
+    if (!reportCorrection && !value.pricingQuote) {
       setError(quoteError?.message ?? 'Cette destination ne se trouve dans aucune zone couverte.')
       return
     }
@@ -211,11 +221,11 @@ export function ClientPackageDialog({
       setError('La fin du créneau doit être différente du début.')
       return
     }
-    if (requestKind === 'EXPRESS' && preference === 'MORNING' && currentTimeInAntananarivo() >= '12:00') {
+    if (requireFutureWindow && preference === 'MORNING' && currentTimeInAntananarivo() >= '12:00') {
       setError('La période du matin est déjà terminée.')
       return
     }
-    if (requestKind === 'EXPRESS' && !preset && value.desiredDeliveryTime
+    if (requireFutureWindow && !preset && value.desiredDeliveryTime
       && value.desiredDeliveryTime <= currentTimeInAntananarivo()) {
       setError('L’heure souhaitée doit être postérieure à l’heure actuelle.')
       return
@@ -317,7 +327,8 @@ export function ClientPackageDialog({
                 <div><strong>Calcul du tarif…</strong><small>La destination est comparée aux zones couvertes.</small></div>
               </div>
             )}
-            {!quoteBusy && value.pricingQuote && (
+            {reportCorrection && <p className="client-field-help">Le tarif enregistré est conservé. Pour l’ajuster, utilisez l’action Tarif du compte rendu.</p>}
+            {!reportCorrection && !quoteBusy && value.pricingQuote && (
               <div className="client-pricing-preview is-covered" role="status">
                 <BadgeDollarSign aria-hidden="true" />
                 <div>
@@ -376,7 +387,7 @@ export function ClientPackageDialog({
               <div className="client-delivery-periods" role="group" aria-label="Choix du créneau">
                 {(['CUSTOM', 'MORNING', 'AFTERNOON'] as const).map((mode) => <button key={mode} type="button"
                   aria-pressed={mode === 'CUSTOM' ? !preset : preference === mode}
-                  disabled={requestKind === 'EXPRESS' && mode === 'MORNING' && currentTimeInAntananarivo() >= '12:00'}
+                  disabled={requireFutureWindow && mode === 'MORNING' && currentTimeInAntananarivo() >= '12:00'}
                   onClick={() => setValue({ ...value, deliveryTimePreference: mode, desiredDeliveryTime: '', desiredDeliveryEndTime: '' })}>
                   {mode === 'CUSTOM' ? 'Heures précises' : mode === 'MORNING' ? 'Matin' : 'Soir'}</button>)}
               </div>
@@ -385,8 +396,8 @@ export function ClientPackageDialog({
                   aria-label="Début du créneau"
                   value={preset ? preference === 'MORNING' ? '00:00' : '12:00' : value.desiredDeliveryTime}
                   type="time"
-                  min={requestKind === 'EXPRESS' ? expressMinimum.value : '00:00'}
-                  disabled={preset || (requestKind === 'EXPRESS' && !expressMinimum.available)}
+                  min={requireFutureWindow ? expressMinimum.value : '00:00'}
+                  disabled={preset || (requireFutureWindow && !expressMinimum.available)}
                   onChange={(event) => setValue({ ...value, deliveryTimePreference: event.target.value ? 'CUSTOM' : 'NONE', desiredDeliveryTime: event.target.value,
                     desiredDeliveryEndTime: value.desiredDeliveryEndTime || endOfOneHourWindow(event.target.value) })}
                 /></span>
@@ -399,13 +410,21 @@ export function ClientPackageDialog({
                   onChange={(event) => setValue({ ...value, desiredDeliveryEndTime: event.target.value })}
                 /></span>
               </div>
-              <small>{preset ? preference === 'MORNING' ? 'Livraison avant midi.' : 'Livraison après midi.' : requestKind === 'EXPRESS'
+              <small>{preset ? preference === 'MORNING' ? 'Livraison avant midi.' : 'Livraison après midi.' : requireFutureWindow
                 ? expressMinimum.available
                   ? 'Le début doit être postérieur à maintenant.'
                   : 'Aucun nouveau créneau ne peut commencer avant minuit.'
                 : 'Choisissez librement le début et la fin, ou laissez les heures vides.'}{!preset && value.desiredDeliveryTime && desiredDeliveryEndTime < value.desiredDeliveryTime ? ' La fin se situe le lendemain.' : ''}</small>
             </div>
             <div className="client-choice-stack">
+              <div className="client-field client-fee-source" role="group" aria-label="Récupération des frais de livraison">
+                <span>Frais de livraison à récupérer</span>
+                <div className="client-delivery-periods client-delivery-periods--fee-source">
+                  <button type="button" aria-pressed={!value.collectDeliveryFeeFromSeller} onClick={() => setValue({ ...value, collectDeliveryFeeFromSeller: false })}>Chez le destinataire</button>
+                  <button type="button" aria-pressed={value.collectDeliveryFeeFromSeller === true} onClick={() => setValue({ ...value, collectDeliveryFeeFromSeller: true })}>Chez le vendeur</button>
+                </div>
+                <small>Ce choix est transmis au livreur dans son briefing.</small>
+              </div>
               <label className="client-check-card">
                 <input type="checkbox" checked={value.faritra} onChange={(event) => setValue({ ...value, faritra: event.target.checked })} />
                 <span><strong>Livraison Faritra</strong><small>Marquer ce colis comme livraison Faritra</small></span>
@@ -422,7 +441,7 @@ export function ClientPackageDialog({
 
         <footer className="client-modal-footer">
           <Button variant="secondary" disabled={saving} onClick={onClose}>Annuler</Button>
-          <Button disabled={saving || quoteBusy || (confirmed(value.destination) && !value.pricingQuote)} onClick={() => void save()}>{saving ? <LoaderCircle className="spin" aria-hidden="true" /> : <Check aria-hidden="true" />}{saving ? 'Enregistrement…' : 'Enregistrer le colis'}</Button>
+          <Button disabled={saving || (!reportCorrection && (quoteBusy || (confirmed(value.destination) && !value.pricingQuote)))} onClick={() => void save()}>{saving ? <LoaderCircle className="spin" aria-hidden="true" /> : <Check aria-hidden="true" />}{saving ? 'Enregistrement…' : 'Enregistrer le colis'}</Button>
         </footer>
       </section>
     </div>,

@@ -76,6 +76,11 @@ class DailyWorkflowMigrationTest {
                 """, adminId, firstPackageId);
         Flyway.configure().dataSource(dataSource).load().migrate();
 
+        assertThat(jdbc.queryForList("SELECT collect_delivery_fee_from_seller FROM delivery_package", Boolean.class))
+                .containsOnly(false);
+        assertThat(jdbc.queryForList("SELECT collect_delivery_fee_from_seller FROM dispatch_package_outcome", Boolean.class))
+                .containsOnly(false);
+
         assertThat(jdbc.queryForObject("""
                 SELECT dispatch_plan_id FROM delivery_operation_day
                 WHERE service_date = '2026-08-20'

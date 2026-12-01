@@ -180,7 +180,7 @@ export function buildDispatchBriefing(draft: ManualDispatchDraft): DispatchBrief
 
 const BRIEFING_LABELS = {
   fr: {
-    header: 'Briefing du', courierUnknown: 'Livreur sans nom',
+    header: 'Briefing du', courierUnknown: 'Livreur sans nom', locationUnknown: 'Lieu non renseigné',
     pickups: 'Récupérations :', noPickups: 'Aucune récupération.',
     sellerUnknown: 'Vendeur non renseigné', sellerContact: 'contact vendeur :',
     sellerContactMissing: 'contact vendeur non renseigné', sellerContactUnavailable: 'contact vendeur indisponible',
@@ -188,10 +188,10 @@ const BRIEFING_LABELS = {
     meet: 'Rencontre avec', and: ' et ', give: 'Donner à', take: 'Prendre chez',
     deliveries: 'Ta liste finale de colis :', noDeliveries: 'Aucune livraison.',
     contact: 'contact :', contactMissing: 'contact non renseigné',
-    collect: 'à encaisser :', window: 'créneau :',
+    collect: 'à encaisser :', window: 'créneau :', sellerFee: 'Frais de livraison à récupérer chez le vendeur',
   },
   mg: {
-    header: 'Toromarika ny', courierUnknown: 'Mpanatitra tsy voatondro',
+    header: 'Toromarika ny', courierUnknown: 'Mpanatitra tsy voatondro', locationUnknown: 'Toerana tsy voatondro',
     pickups: 'Entana alaina :', noPickups: 'Tsy misy entana alaina.',
     sellerUnknown: 'Mpivarotra tsy voatondro', sellerContact: "laharan'ny mpivarotra :",
     sellerContactMissing: "laharan'ny mpivarotra tsy voatondro", sellerContactUnavailable: "laharan'ny mpivarotra tsy azo alaina",
@@ -199,14 +199,14 @@ const BRIEFING_LABELS = {
     meet: "Miona amin'i", and: ' sy ', give: "Omena an'i", take: "Alaina any amin'i",
     deliveries: 'Ireto avy ny livraisons ataonao :', noDeliveries: 'Tsy misy livraison.',
     contact: 'laharana :', contactMissing: 'laharana tsy voatondro',
-    collect: 'vola alaina :', window: 'fotoana :',
+    collect: 'vola alaina :', window: 'fotoana :', sellerFee: "Frais de livraison alaina any amin'ny mpivarotra",
   },
 } as const
 
 function packageDescription(item: ManualPackage, language: BriefingLanguage) {
   const labels = BRIEFING_LABELS[language]
   const contact = text(item.contact)
-  return `${text(dispatchPlaceText(item.destination))} — ${contact ? `${labels.contact} ${contact}` : labels.contactMissing}`
+  return `${text(item.destination?.label) || labels.locationUnknown} — ${contact ? `${labels.contact} ${contact}` : labels.contactMissing}`
 }
 
 function displayDate(value: string) {
@@ -239,7 +239,14 @@ export function generateCourierBriefing(
         : labels.sellerContactUnavailable
       return `${text(item.serviceClientName) || labels.sellerUnknown} — ${contactLabel}`
     })
-    lines.push(`${index + 1}. ${text(dispatchPlaceText(pickup.location))} — ${contacts.join(' ; ') || `${labels.sellerUnknown} — ${labels.sellerContactUnavailable}`} — ${packages.length} ${labels.packages}`)
+    lines.push(`${index + 1}. ${text(pickup.location?.label) || labels.locationUnknown} — ${contacts.join(' ; ') || `${labels.sellerUnknown} — ${labels.sellerContactUnavailable}`} — ${packages.length} ${labels.packages}`)
+    // Instruction only: neither the expected collection nor the financial report is recalculated here.
+    for (const seller of sellers.values()) {
+      const sellerFeePackages = packages.filter((item) => item.ownerAccountId === seller.ownerAccountId && item.collectDeliveryFeeFromSeller)
+      if (!sellerFeePackages.length) continue
+      lines.push(`   ${labels.sellerFee}${sellers.size > 1 ? ` (${text(seller.serviceClientName) || labels.sellerUnknown})` : ''} :`)
+      sellerFeePackages.forEach((item) => lines.push(`   - ${packageDescription(item, language)}`))
+    }
   })
 
   lines.push('', labels.exchanges)

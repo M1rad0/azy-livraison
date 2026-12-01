@@ -36,6 +36,8 @@ import com.azylivraison.pricing.domain.AdvancedPricingQuote;
 import com.azylivraison.pricing.service.AdvancedPricingService;
 import com.azylivraison.pricing.service.PricingConfigurationException;
 import com.azylivraison.dailyworkflow.service.ClientClosureService;
+import com.azylivraison.dailyworkflow.repository.DailyWorkflowRepository;
+import com.azylivraison.dailyworkflow.domain.OperationDayStatus;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -49,16 +51,19 @@ public class DeliveryRequestService {
     private final AdvancedPricingService pricingService;
     private final ClientClosureService clientClosures;
     private final ManualDispatchService manualDispatch;
+    private final DailyWorkflowRepository dailyWorkflow;
 
     public DeliveryRequestService(
             DeliveryRequestRepository repository,
             AdvancedPricingService pricingService,
             ClientClosureService clientClosures,
-            ManualDispatchService manualDispatch) {
+            ManualDispatchService manualDispatch,
+            DailyWorkflowRepository dailyWorkflow) {
         this.repository = repository;
         this.pricingService = pricingService;
         this.clientClosures = clientClosures;
         this.manualDispatch = manualDispatch;
+        this.dailyWorkflow = dailyWorkflow;
     }
 
     @Transactional
@@ -250,7 +255,9 @@ public class DeliveryRequestService {
                 source.outcomeRecordedAt(), source.outcomeRecordedByAccountId(), source.returnCompletedAt(),
                 source.returnCompletedByAccountId(), source.carriedForwardFromPackageId(), source.dispatchPlanId(),
                 source.priorityAt(), source.version(), source.createdAt(), now,
-                window.end(), window.preference(), true);
+                window.end(), window.preference(), true,
+                input.collectDeliveryFeeFromSeller() == null ? source.collectDeliveryFeeFromSeller()
+                        : input.collectDeliveryFeeFromSeller());
         repository.updatePackage(source, edited, actorId, now);
         if (input.pickup() != null) {
             if (request.packages().stream().anyMatch(item -> !item.canEdit())) {
@@ -263,6 +270,68 @@ public class DeliveryRequestService {
             manualDispatch.synchronizePendingPackages(request.requestedDate(), actorId);
         return repository.findById(request.id()).map(DeliveryRequestResponse::from)
                 .orElseThrow(() -> new DeliveryRequestNotFoundException(request.id()));
+    }
+
+    @Transactional
+    public DeliveryRequestResponse updateReportDetails(UUID packageId, UUID actorId,
+            UpdateDeliveryPackageRequest input) {
+        OperationalSettingsSnapshot settings = repository.lockOperationalSettings();
+        if (input.pickup() != null) {
+            throw new DeliveryPackageConflictException(
+                    "Le point de retrait partagé ne peut pas être modifié depuis le compte rendu.");
+        }
+        StoredDeliveryRequest request = repository.findRequestForPackage(packageId)
+                .orElseThrow(() -> new DeliveryRequestNotFoundException(packageId));
+        StoredDeliveryPackage source = packageIn(request, packageId);
+        LocalDate serviceDate = source.dispatchPlanId() == null ? request.requestedDate()
+                : dailyWorkflow.serviceDate(source.dispatchPlanId());
+        var day = dailyWorkflow.lockDay(serviceDate)
+                .orElseThrow(() -> new DeliveryPackageConflictException(
+                        "Le compte rendu de cette journée n'est pas disponible."));
+        if (day.status() == OperationDayStatus.CLOSED || day.status() == OperationDayStatus.DISPATCHING) {
+            throw new DeliveryPackageConflictException(
+                    "Rouvrez la journée avant de corriger les détails de ce colis.");
+        }
+        clientClosures.assertClientOpen(serviceDate, request.ownerAccountId());
+        request = repository.lockRequestForPackage(packageId, null)
+                .orElseThrow(() -> new DeliveryRequestNotFoundException(packageId));
+        source = packageIn(request, packageId);
+        if (source.version() != input.expectedVersion()) {
+            throw new DeliveryPackageConflictException(
+                    "Ce colis a été modifié entre-temps. Rechargez la page avant de continuer.");
+        }
+        boolean express = request.requestKind() == DeliveryRequestKind.EXPRESS
+                && (request.expressStatus() == ExpressDeliveryStatus.CONFIRMED
+                    || request.expressStatus() == ExpressDeliveryStatus.COMPLETED);
+        boolean normal = request.requestKind() == DeliveryRequestKind.NORMAL
+                && day.status() == OperationDayStatus.DISPATCHED
+                && source.dispatchPlanId() != null
+                && source.dispatchPlanId().equals(day.dispatchPlanId());
+        if (source.status() != DeliveryPackageStatus.DISPATCHED || (!express && !normal)) {
+            throw new DeliveryPackageConflictException(
+                    "Cette correction est réservée aux colis présents dans le compte rendu.");
+        }
+        DeliveryTimeWindow window = window(input.packageInput());
+        Instant now = Instant.now();
+        StoredDeliveryPackage edited = new StoredDeliveryPackage(
+                source.id(), source.deliveryRequestId(), source.sequenceNumber(), normalize(input.recipientName()),
+                input.faritra(), location(input.destination()), normalize(input.contact()), input.amountToCollectAriary(),
+                input.mobileMoneyPaid(), window.start(), source.pricingSnapshot(), source.finalDeliveryFeeAriary(),
+                source.deliveryFeeOverrideReason(), source.deliveryFeeOverriddenAt(), source.deliveryFeeOverriddenByAccountId(),
+                source.deliveryFeeVersion(), input.weightKg() == null
+                    ? (source.weightSource() == PackageWeightSource.DEFAULT_SETTING
+                        ? source.effectiveWeightKg() : settings.defaultPackageWeightKg()) : input.weightKg(),
+                input.weightKg() == null ? PackageWeightSource.DEFAULT_SETTING : PackageWeightSource.PROVIDED,
+                source.status(), source.unassignedReason(), source.finalOutcome(), source.actualCollectedAriary(),
+                source.outcomeNote(), source.outcomeRecordedAt(), source.outcomeRecordedByAccountId(), source.returnCompletedAt(),
+                source.returnCompletedByAccountId(), source.carriedForwardFromPackageId(), source.dispatchPlanId(),
+                source.priorityAt(), source.version(), source.createdAt(), now, window.end(), window.preference(), false,
+                input.collectDeliveryFeeFromSeller() == null ? source.collectDeliveryFeeFromSeller()
+                        : input.collectDeliveryFeeFromSeller());
+        // Descriptive corrections never recreate collections, outcomes, tariffs or routing assignments.
+        repository.updatePackage(source, edited, actorId, now, "PACKAGE_DETAILS_CORRECTED_IN_REPORT");
+        return repository.findById(request.id()).map(DeliveryRequestResponse::from)
+                .orElseThrow(() -> new DeliveryRequestNotFoundException(packageId));
     }
 
     @Transactional
@@ -293,7 +362,8 @@ public class DeliveryRequestService {
                 source.deliveryFeeOverriddenAt(), source.deliveryFeeOverriddenByAccountId(), source.deliveryFeeVersion(),
                 source.effectiveWeightKg(), source.weightSource(), DeliveryPackageStatus.PENDING, null,
                 null, null, null, null, null, null, null, source.id(), null, source.priorityAt(), 0, now, now,
-                source.desiredDeliveryEndTime(), source.deliveryTimePreference(), true);
+                source.desiredDeliveryEndTime(), source.deliveryTimePreference(), true,
+                source.collectDeliveryFeeFromSeller());
         StoredDeliveryRequest rescheduled = new StoredDeliveryRequest(
                 newRequestId, request.ownerAccountId(), null, null, DeliveryRequestKind.NORMAL, null, actorId, target,
                 input.pickup() == null ? request.pickup() : location(input.pickup()),
@@ -373,7 +443,8 @@ public class DeliveryRequestService {
                 0,
                 now,
                 now,
-                window.end(), window.preference(), true);
+                window.end(), window.preference(), true,
+                Boolean.TRUE.equals(input.collectDeliveryFeeFromSeller()));
     }
 
     private void validateDesiredDeliveryTimes(

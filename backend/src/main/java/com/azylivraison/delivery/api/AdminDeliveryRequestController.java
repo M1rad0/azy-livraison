@@ -27,6 +27,11 @@ import jakarta.validation.Valid;
 @RequestMapping("/api/admin")
 public class AdminDeliveryRequestController {
 
+    @GetMapping("/delivery-requests/{id}")
+    public DeliveryRequestResponse get(@PathVariable UUID id) {
+        return service.findForAdministration(id);
+    }
+
     private final DeliveryRequestService service;
     private final AdvancedPricingService pricingService;
 

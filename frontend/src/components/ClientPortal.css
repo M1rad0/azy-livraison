@@ -830,6 +830,9 @@
 .client-delivery-periods > button[aria-pressed=true] { color: #102f46; background: white; box-shadow: 0 3px 10px #102f4610; }
 .client-delivery-periods > button:focus-visible { outline: 2px solid #f45b0b; outline-offset: 2px; }
 .client-delivery-periods > button:disabled { opacity: .5; cursor: not-allowed; }
+.client-delivery-periods--fee-source { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.client-fee-source { grid-column: 1 / -1; }
+.client-field-help { color: #77858e; font-size: .7rem; line-height: 1.5; }
 .client-time-window input:disabled { color: #7d8992; background: #edf1f4; cursor: not-allowed; }
 .package-reschedule-date { display: grid; gap: .5rem; margin-top: 1rem; font-size: .85rem; }
 .package-reschedule-date > input { width: 100%; min-height: 2.8rem; box-sizing: border-box; padding: .7rem .85rem; border: 1px solid #dfe5eb; border-radius: .78rem; color: #102f46; background: #f7f9fb; font: inherit; }

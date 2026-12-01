@@ -18,11 +18,22 @@ public record UpdateDeliveryPackageRequest(
         @DecimalMin(value = "0", inclusive = false) @DecimalMax("9999999.999") BigDecimal weightKg,
         LocalTime desiredDeliveryEndTime,
         DeliveryTimePreference deliveryTimePreference,
-        @Valid ConfirmedLocationRequest pickup) {
+        @Valid ConfirmedLocationRequest pickup,
+        Boolean collectDeliveryFeeFromSeller) {
+
+    public UpdateDeliveryPackageRequest(Long expectedVersion, String recipientName, Boolean faritra,
+            ConfirmedLocationRequest destination, String contact, Long amountToCollectAriary,
+            Boolean mobileMoneyPaid, LocalTime desiredDeliveryTime, BigDecimal weightKg,
+            LocalTime desiredDeliveryEndTime, DeliveryTimePreference deliveryTimePreference,
+            ConfirmedLocationRequest pickup) {
+        this(expectedVersion, recipientName, faritra, destination, contact, amountToCollectAriary,
+                mobileMoneyPaid, desiredDeliveryTime, weightKg, desiredDeliveryEndTime,
+                deliveryTimePreference, pickup, null);
+    }
 
     public CreateDeliveryPackageRequest packageInput() {
         return new CreateDeliveryPackageRequest(recipientName, faritra, destination, contact,
                 amountToCollectAriary, mobileMoneyPaid, desiredDeliveryTime, weightKg,
-                desiredDeliveryEndTime, deliveryTimePreference);
+                desiredDeliveryEndTime, deliveryTimePreference, collectDeliveryFeeFromSeller);
     }
 }

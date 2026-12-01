@@ -51,7 +51,19 @@ public class ManualDispatchService {
     }
 
     public Optional<ManualDispatchDraft> active(LocalDate date) { return drafts.active(date); }
-    public Optional<ManualDispatchDraft> forPlan(UUID id) { return drafts.forPlan(id); }
+    public Optional<ManualDispatchDraft> forPlan(UUID id) {
+        return drafts.forPlan(id).map(draft -> plans.isCurrentOperationPlan(id) ? currentDetails(draft) : draft);
+    }
+
+    private ManualDispatchDraft currentDetails(ManualDispatchDraft draft) {
+        Map<UUID, DispatchSourcePackage> current = source.findCurrentByIds(
+                draft.packages().stream().map(DispatchSourcePackage::packageId).toList()).stream()
+                .collect(Collectors.toMap(DispatchSourcePackage::packageId, Function.identity()));
+        return new ManualDispatchDraft(draft.id(), draft.serviceDate(), draft.version(), draft.status(), draft.step(),
+                draft.hub(), draft.couriers(), draft.packages().stream()
+                    .map(item -> current.getOrDefault(item.packageId(), item)).toList(),
+                draft.pickups(), draft.collections(), draft.deliveries(), draft.finalPlanId());
+    }
     public ManualDispatchDraft get(UUID id) { return drafts.find(id, false).orElseThrow(DispatchNotFoundException::new); }
 
     /** Refresh commercial inputs after an authorized pre-validation edit; stale editors
@@ -121,9 +133,9 @@ public class ManualDispatchService {
             if (!packageIds(previous).equals(packageIds(draft))) {
                 throw new DispatchConflictException("La liste des colis a changé. Recommencez la préparation du dispatch.");
             }
-            // Retain stable group IDs and the exact commercial snapshot of the validated plan.
+            // Retain group IDs/layout, while keeping authorized commercial corrections.
             draft = new ManualDispatchDraft(draft.id(), date, 0, "DRAFT", Step.REVIEW,
-                    hub, couriers, previous.packages(), previous.pickups(), previous.collections(), previous.deliveries(), null);
+                    hub, couriers, currentDetails(previous).packages(), previous.pickups(), previous.collections(), previous.deliveries(), null);
         }
         drafts.insert(draft, actor, key, hash);
         // Admissions for normal requests are closed, but independent express activity remains available.
@@ -192,7 +204,8 @@ public class ManualDispatchService {
             return new DispatchPackageOutcome(p.packageId(), p.deliveryRequestId(), true, c, d.courierId(),
                     !c.equals(d.courierId()), null, d.order() + 1, null, null, p.recipientName(), p.faritra(),
                     p.contact(), p.amountToCollectAriary(), p.mobileMoneyPaid(), p.desiredDeliveryTime(),
-                    p.pricingSnapshot(), p.effectiveWeightKg(), p.destination(), p.desiredDeliveryEndTime(), p.deliveryTimePreference());
+                    p.pricingSnapshot(), p.effectiveWeightKg(), p.destination(), p.desiredDeliveryEndTime(), p.deliveryTimePreference(),
+                    p.collectDeliveryFeeFromSeller());
         }).toList());
         Set<UUID> collectionCouriers = new HashSet<>(collector.values());
         Set<UUID> distributionCouriers = draft.deliveries().stream().map(Delivery::courierId).collect(Collectors.toSet());

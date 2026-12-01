@@ -97,7 +97,7 @@ export function ClientPackageCsvImport({
             setErrors([])
           }} />
         </label>
-        <p className="client-package-import__help">Nom, contact, destination, libellé, montant à récupérer, Faritra, Mobile Money, poids et créneau. Le retrait et la date restent ceux de cette demande.</p>
+        <p className="client-package-import__help">Nom, contact, destination, libellé, montant à récupérer, Faritra, Mobile Money, poids, créneau et frais à récupérer chez le vendeur. Le retrait et la date restent ceux de cette demande.</p>
         {errors.length > 0 && <div className="client-alert client-alert--error" role="alert"><div><strong>Import impossible</strong><ul>{errors.map((error, index) => <li key={index}>{error.line > 0 ? `Ligne ${error.line} · ` : ''}{error.field ? `${error.field} : ` : ''}{error.message}</li>)}</ul></div></div>}
         <div className="client-package-import__actions">
           {busy ? <>

@@ -16,6 +16,7 @@ Le retrait et la date sont communs à la demande et se renseignent dans le formu
 | `amount_to_collect_ariary` | Montant entier positif ou nul à récupérer, frais de livraison inclus. Obligatoire, même s’il vaut 0. |
 | `faritra` | `oui`/`non`, `true`/`false` ou `1`/`0`. Vide = non. |
 | `mobile_money_paid` | Même format de booléen. Information uniquement. Vide = non. |
+| `collect_delivery_fee_from_seller` | Même format de booléen. Consigne de récupération des frais chez le vendeur dans le briefing, sans effet sur les montants ni les rapports. Vide ou colonne absente = non, récupération chez le destinataire. |
 | `weight_kg` | Poids facultatif, point ou virgule décimale. Vide = poids par défaut du compte/réglage. |
 | `desired_delivery_time` | Début du créneau libre facultatif au format `HH:mm`. Pour un express, cette heure doit être postérieure à maintenant à Antananarivo. |
 | `desired_delivery_end_time` | Fin du créneau libre, sans limite d'une heure. Une fin inférieure au début indique le lendemain ; début et fin identiques sont refusés. |

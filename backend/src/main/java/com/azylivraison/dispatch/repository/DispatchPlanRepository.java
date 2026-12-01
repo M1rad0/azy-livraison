@@ -51,9 +51,11 @@ public class DispatchPlanRepository {
             """;
 
     private final JdbcTemplate jdbcTemplate;
+    private final DispatchSourceRepository source;
 
-    public DispatchPlanRepository(JdbcTemplate jdbcTemplate) {
+    public DispatchPlanRepository(JdbcTemplate jdbcTemplate, DispatchSourceRepository source) {
         this.jdbcTemplate = jdbcTemplate;
+        this.source = source;
     }
 
     public Optional<DispatchPlanRecord> findByActorAndIdempotencyKey(UUID actorId, String key) {
@@ -502,8 +504,8 @@ public class DispatchPlanRepository {
                     effective_weight_kg,
                     destination_label, destination_query,
                     destination_latitude, destination_longitude,
-                    desired_delivery_end_time, delivery_time_preference
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    desired_delivery_end_time, delivery_time_preference, collect_delivery_fee_from_seller
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """, outcomes, outcomes.size(), (statement, outcome) -> {
             statement.setObject(1, dispatchPlanId);
             statement.setObject(2, outcome.packageId());
@@ -542,6 +544,7 @@ public class DispatchPlanRepository {
             statement.setDouble(33, outcome.destination().longitude());
             statement.setObject(34, outcome.desiredDeliveryEndTime());
             statement.setString(35, outcome.deliveryTimePreference().name());
+            statement.setBoolean(36, outcome.collectDeliveryFeeFromSeller());
         });
     }
 
@@ -577,7 +580,7 @@ public class DispatchPlanRepository {
     }
 
     public List<DispatchPackageOutcome> findPackageOutcomes(UUID dispatchPlanId) {
-        return jdbcTemplate.query("""
+        List<DispatchPackageOutcome> outcomes = jdbcTemplate.query("""
                 SELECT delivery_package_id, delivery_request_id, outcome,
                        collector_courier_id, distributor_courier_id, transferred,
                        estimated_delivery_at, delivery_order,
@@ -591,7 +594,7 @@ public class DispatchPlanRepository {
                        base_delivery_fee_ariary, weight_surcharge_ariary, time_surcharge_ariary,
                        effective_weight_kg,
                        destination_label, destination_query,
-                       destination_latitude, destination_longitude
+                       destination_latitude, destination_longitude, collect_delivery_fee_from_seller
                 FROM dispatch_package_outcome
                 WHERE dispatch_plan_id = ?
                 ORDER BY outcome, distributor_courier_id, delivery_order, recipient_name
@@ -631,8 +634,16 @@ public class DispatchPlanRepository {
                         resultSet.getDouble("destination_latitude"),
                         resultSet.getDouble("destination_longitude")),
                 resultSet.getObject("desired_delivery_end_time", java.time.LocalTime.class),
-                com.azylivraison.delivery.domain.DeliveryTimePreference.valueOf(resultSet.getString("delivery_time_preference"))),
+                com.azylivraison.delivery.domain.DeliveryTimePreference.valueOf(resultSet.getString("delivery_time_preference")),
+                resultSet.getBoolean("collect_delivery_fee_from_seller")),
                 dispatchPlanId);
+        if (!isCurrentOperationPlan(dispatchPlanId)) return outcomes;
+        var current = source.findCurrentByIds(outcomes.stream().map(DispatchPackageOutcome::packageId).toList()).stream()
+                .collect(java.util.stream.Collectors.toMap(
+                        com.azylivraison.dispatch.domain.DispatchSourcePackage::packageId,
+                        java.util.function.Function.identity()));
+        return outcomes.stream().map(outcome -> current.containsKey(outcome.packageId())
+                ? outcome.withCurrentDetails(current.get(outcome.packageId())) : outcome).toList();
     }
 
     public List<DispatchPlanCourierSnapshot> findCouriers(UUID dispatchPlanId) {
@@ -730,6 +741,17 @@ public class DispatchPlanRepository {
         Integer count = jdbcTemplate.queryForObject("""
                 SELECT COUNT(*) FROM delivery_operation_day
                 WHERE dispatch_plan_id = ? AND status = 'DISPATCHED'
+                """, Integer.class, dispatchPlanId);
+        return count != null && count == 1;
+    }
+
+    /** The current plan remains the reference after closing; archived replacements do not. */
+    public boolean isCurrentOperationPlan(UUID dispatchPlanId) {
+        Integer count = jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM delivery_operation_day activity_day
+                JOIN dispatch_plan plan ON plan.id = activity_day.dispatch_plan_id
+                WHERE activity_day.dispatch_plan_id = ? AND activity_day.status IN ('DISPATCHED', 'CLOSED')
+                  AND plan.lifecycle_status = 'ACTIVE'
                 """, Integer.class, dispatchPlanId);
         return count != null && count == 1;
     }
