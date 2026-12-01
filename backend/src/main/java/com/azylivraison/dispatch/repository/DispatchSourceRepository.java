@@ -30,7 +30,7 @@ public class DispatchSourceRepository {
                    p.recipient_name, p.faritra,
                    p.destination_label, p.destination_query,
                    p.destination_latitude, p.destination_longitude,
-                   p.contact, p.amount_to_collect_ariary, p.mobile_money_paid,
+                   p.contact, p.amount_to_collect_ariary, p.mobile_money_paid, p.collect_delivery_fee_from_seller,
                    p.pricing_zone_id, p.pricing_zone_name, p.delivery_fee_ariary,
                    p.distance_from_center_meters, p.pricing_distance_mode,
                    p.pricing_zone_max_distance_meters,
@@ -67,6 +67,14 @@ public class DispatchSourceRepository {
 
     public List<DispatchSourcePackage> findPending(LocalDate serviceDate) {
         return findPending(serviceDate, null);
+    }
+
+    /** Current commercial details; assignments and immutable plan snapshots stay untouched. */
+    public List<DispatchSourcePackage> findCurrentByIds(List<UUID> packageIds) {
+        if (packageIds.isEmpty()) return List.of();
+        String current = SELECT_PENDING.substring(0, SELECT_PENDING.indexOf("WHERE p.status"));
+        return jdbcTemplate.query(current + " WHERE p.id IN (:packageIds)",
+                new MapSqlParameterSource("packageIds", packageIds), (rs, row) -> map(rs));
     }
 
     public List<DispatchSourcePackage> findPending(LocalDate serviceDate, List<UUID> packageIds) {
@@ -195,7 +203,8 @@ public class DispatchSourceRepository {
                 resultSet.getBigDecimal("effective_weight_kg"),
                 resultSet.getObject("desired_delivery_time", java.time.LocalTime.class),
                 resultSet.getObject("desired_delivery_end_time", java.time.LocalTime.class),
-                com.azylivraison.delivery.domain.DeliveryTimePreference.valueOf(resultSet.getString("delivery_time_preference")));
+                com.azylivraison.delivery.domain.DeliveryTimePreference.valueOf(resultSet.getString("delivery_time_preference")),
+                resultSet.getBoolean("collect_delivery_fee_from_seller"));
     }
 
     private Long nullableLong(ResultSet resultSet, String column) throws SQLException {

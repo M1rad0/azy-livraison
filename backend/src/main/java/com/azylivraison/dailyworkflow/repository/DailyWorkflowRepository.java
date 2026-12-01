@@ -550,11 +550,12 @@ public class DailyWorkflowRepository {
                     outcome_recorded_at, outcome_recorded_by_account_id,
                     return_completed_at, return_completed_by_account_id,
                     carried_forward_from_package_id, dispatch_plan_id, priority_at,
-                    version, created_at, updated_at
+                    version, created_at, updated_at, collect_delivery_fee_from_seller
                 ) VALUES (
                     ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
                     'PENDING', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
-                    ?, NULL, ?, 0, ?, ?
+                    ?, NULL, ?, 0, ?, ?,
+                    (SELECT collect_delivery_fee_from_seller FROM delivery_package WHERE id = ?)
                 )
                 """,
                 packageId, requestId,
@@ -574,7 +575,7 @@ public class DailyWorkflowRepository {
                 source.baseDeliveryFeeAriary(), source.weightSurchargeAriary(),
                 source.timeSurchargeAriary(),
                 source.effectiveWeightKg(), source.weightSource().name(),
-                source.packageId(), timestamp(source.priorityAt()), timestamp(now), timestamp(now));
+                source.packageId(), timestamp(source.priorityAt()), timestamp(now), timestamp(now), source.packageId());
         jdbcTemplate.update("""
                 INSERT INTO delivery_event (
                     id, delivery_request_id, delivery_package_id, event_type,

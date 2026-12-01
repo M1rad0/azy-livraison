@@ -334,7 +334,8 @@ public class CreateDispatchService {
                     source.desiredDeliveryTime(),
                     source.pricingSnapshot(),
                     source.effectiveWeightKg(),
-                    source.destination(), source.desiredDeliveryEndTime(), source.deliveryTimePreference()));
+                    source.destination(), source.desiredDeliveryEndTime(), source.deliveryTimePreference(),
+                    source.collectDeliveryFeeFromSeller()));
         }
 
         Map<String, CourierRoute> routeByCourier = optimization.result().routes().stream()

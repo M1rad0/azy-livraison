@@ -76,6 +76,14 @@ public class DeliveryRequestRepository {
         return requests.stream().findFirst().flatMap(this::findById);
     }
 
+    public Optional<StoredDeliveryRequest> findRequestForPackage(UUID packageId) {
+        return jdbcTemplate.query("""
+                SELECT delivery_request_id FROM delivery_package
+                WHERE id = ? AND cancelled_before_processing_at IS NULL
+                """, (rs, row) -> rs.getObject(1, UUID.class), packageId)
+                .stream().findFirst().flatMap(this::findById);
+    }
+
     /** A draft may keep admissions reserved, but is not a validated daily dispatch. */
     public boolean isDateAvailableForReschedule(LocalDate date) {
         Integer count = jdbcTemplate.queryForObject("""
@@ -91,11 +99,16 @@ public class DeliveryRequestRepository {
 
     public void updatePackage(StoredDeliveryPackage source, StoredDeliveryPackage edited,
             UUID actorId, Instant now) {
+        updatePackage(source, edited, actorId, now, "PACKAGE_EDITED_BEFORE_PROCESSING");
+    }
+
+    public void updatePackage(StoredDeliveryPackage source, StoredDeliveryPackage edited,
+            UUID actorId, Instant now, String eventType) {
         DeliveryPricingSnapshot price = edited.pricingSnapshot();
         int changed = jdbcTemplate.update("""
                 UPDATE delivery_package SET recipient_name = ?, faritra = ?,
                     destination_label = ?, destination_query = ?, destination_latitude = ?, destination_longitude = ?,
-                    contact = ?, amount_to_collect_ariary = ?, mobile_money_paid = ?,
+                    contact = ?, amount_to_collect_ariary = ?, mobile_money_paid = ?, collect_delivery_fee_from_seller = ?,
                     desired_delivery_time = ?, desired_delivery_end_time = ?, delivery_time_preference = ?,
                     effective_weight_kg = ?, weight_source = ?,
                     pricing_zone_id = ?, pricing_zone_name = ?, delivery_fee_ariary = ?,
@@ -106,7 +119,7 @@ public class DeliveryRequestRepository {
                 WHERE id = ? AND version = ? AND cancelled_before_processing_at IS NULL
                 """, edited.recipientName(), edited.faritra(), edited.destination().label(), edited.destination().query(),
                 edited.destination().latitude(), edited.destination().longitude(), edited.contact(),
-                edited.amountToCollectAriary(), edited.mobileMoneyPaid(), edited.desiredDeliveryTime(),
+                edited.amountToCollectAriary(), edited.mobileMoneyPaid(), edited.collectDeliveryFeeFromSeller(), edited.desiredDeliveryTime(),
                 edited.desiredDeliveryEndTime(), edited.deliveryTimePreference().name(),
                 edited.effectiveWeightKg(), edited.weightSource().name(), price.pricingZoneId(), price.pricingZoneName(),
                 price.deliveryFeeAriary(), edited.finalDeliveryFeeAriary(), price.distanceFromCenterMeters(),
@@ -118,14 +131,16 @@ public class DeliveryRequestRepository {
                 "Le colis a été modifié entre-temps. Actualisez la liste avant de continuer.");
         jdbcTemplate.update("UPDATE delivery_request SET version = version + 1, updated_at = ? WHERE id = ?",
                 timestamp(now), source.deliveryRequestId());
-        insertEvent(source.deliveryRequestId(), source.id(), "PACKAGE_EDITED_BEFORE_PROCESSING",
+        insertEvent(source.deliveryRequestId(), source.id(), eventType,
                 source.status().name(), source.status().name(), actorId,
                 "{\"previousAmountToCollectAriary\":" + source.amountToCollectAriary()
                         + ",\"amountToCollectAriary\":" + edited.amountToCollectAriary()
                         + ",\"previousCalculatedFeeAriary\":" + source.pricingSnapshot().deliveryFeeAriary()
                         + ",\"calculatedFeeAriary\":" + price.deliveryFeeAriary()
                         + ",\"previousFinalFeeAriary\":" + source.finalDeliveryFeeAriary()
-                        + ",\"finalFeeAriary\":" + edited.finalDeliveryFeeAriary() + "}", now);
+                        + ",\"finalFeeAriary\":" + edited.finalDeliveryFeeAriary()
+                        + ",\"previousCollectDeliveryFeeFromSeller\":" + source.collectDeliveryFeeFromSeller()
+                        + ",\"collectDeliveryFeeFromSeller\":" + edited.collectDeliveryFeeFromSeller() + "}", now);
     }
 
     public void updatePickup(UUID requestId, UUID editedPackageId, ConfirmedLocation pickup, Instant now) {
@@ -452,8 +467,8 @@ public class DeliveryRequestRepository {
                     outcome_recorded_at, outcome_recorded_by_account_id,
                     return_completed_at, return_completed_by_account_id,
                     carried_forward_from_package_id, dispatch_plan_id, priority_at,
-                    version, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    version, created_at, updated_at, collect_delivery_fee_from_seller
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 deliveryPackage.id(), deliveryPackage.deliveryRequestId(), deliveryPackage.sequenceNumber(),
                 deliveryPackage.recipientName(), deliveryPackage.faritra(),
@@ -489,7 +504,8 @@ public class DeliveryRequestRepository {
                 timestamp(deliveryPackage.returnCompletedAt()), deliveryPackage.returnCompletedByAccountId(),
                 deliveryPackage.carriedForwardFromPackageId(), deliveryPackage.dispatchPlanId(),
                 timestamp(deliveryPackage.priorityAt()), deliveryPackage.version(),
-                Timestamp.from(deliveryPackage.createdAt()), Timestamp.from(deliveryPackage.updatedAt()));
+                Timestamp.from(deliveryPackage.createdAt()), Timestamp.from(deliveryPackage.updatedAt()),
+                deliveryPackage.collectDeliveryFeeFromSeller());
     }
 
     private void insertEvent(
@@ -645,7 +661,8 @@ public class DeliveryRequestRepository {
                 resultSet.getTimestamp("updated_at").toInstant(),
                 resultSet.getObject("desired_delivery_end_time", java.time.LocalTime.class),
                 DeliveryTimePreference.valueOf(resultSet.getString("delivery_time_preference")),
-                resultSet.getBoolean("can_edit"));
+                resultSet.getBoolean("can_edit"),
+                resultSet.getBoolean("collect_delivery_fee_from_seller"));
     }
 
     private Long nullableLong(ResultSet resultSet, String column) throws SQLException {

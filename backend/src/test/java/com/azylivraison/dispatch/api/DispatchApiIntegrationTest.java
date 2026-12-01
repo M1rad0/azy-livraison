@@ -912,6 +912,50 @@ class DispatchApiIntegrationTest {
                 .andExpect(status().isUnprocessableEntity());
     }
 
+    @Test
+    void refreshesBriefingDetailsWithoutRewritingSnapshotsAndRetainsCorrectionsWhenEditingThePlan() throws Exception {
+        jdbcTemplate.update("UPDATE delivery_package SET collect_delivery_fee_from_seller = TRUE WHERE id = ?", PACKAGE_ID);
+        ManualDispatchDraft draft = manualDraft("corrected-briefing", List.of(COURIER_ID));
+        ManualDispatchDraft saved = saveManual(draft,
+                List.of(new ManualDispatchDraft.Collection(draft.pickups().getFirst().id(), COURIER_ID, 0)),
+                List.of(new ManualDispatchDraft.Delivery(PACKAGE_ID, COURIER_ID, 0)));
+        var finalized = mockMvc.perform(post("/api/admin/manual-dispatch-drafts/{id}/finalize", saved.id()).with(admin())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"expectedVersion\":1}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.packages[0].collectDeliveryFeeFromSeller").value(true))
+                .andReturn();
+        UUID planId = UUID.fromString(objectMapper.readTree(finalized.getResponse().getContentAsString()).path("plan").path("id").asText());
+        String snapshot = jdbcTemplate.queryForObject("SELECT snapshot_json FROM manual_dispatch_draft WHERE id = ?", String.class, saved.id());
+        mockMvc.perform(put("/api/admin/delivery-packages/{id}/report-details", PACKAGE_ID).with(admin())
+                        .contentType(MediaType.APPLICATION_JSON).content("""
+                                {"expectedVersion":1,"recipientName":"Destinataire corrigé","faritra":false,
+                                 "destination":{"label":"Nouveau repère","query":"Longue adresse conservée", "latitude":-18.91,"longitude":47.52},
+                                 "contact":"0341111111","amountToCollectAriary":27000,"mobileMoneyPaid":false,
+                                 "collectDeliveryFeeFromSeller":false,"weightKg":2}
+                                """))
+                .andExpect(status().isOk());
+        mockMvc.perform(get("/api/admin/manual-dispatch-drafts/for-plan/{id}", planId).with(admin()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.packages[0].recipientName").value("Destinataire corrigé"))
+                .andExpect(jsonPath("$.packages[0].destination.label").value("Nouveau repère"))
+                .andExpect(jsonPath("$.packages[0].collectDeliveryFeeFromSeller").value(false))
+                .andExpect(jsonPath("$.collections[0].pickupId").value(draft.pickups().getFirst().id()))
+                .andExpect(jsonPath("$.deliveries[0].courierId").value(COURIER_ID.toString()));
+        mockMvc.perform(get("/api/admin/dispatch-plans/{id}", planId).with(admin()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.packages[0].recipientName").value("Destinataire corrigé"))
+                .andExpect(jsonPath("$.packages[0].collectDeliveryFeeFromSeller").value(false));
+        assertEquals(snapshot, jdbcTemplate.queryForObject("SELECT snapshot_json FROM manual_dispatch_draft WHERE id = ?", String.class, saved.id()));
+        assertEquals(true, jdbcTemplate.queryForObject("SELECT collect_delivery_fee_from_seller FROM dispatch_package_outcome WHERE dispatch_plan_id = ?", Boolean.class, planId));
+        var editing = mockMvc.perform(post("/api/admin/manual-dispatch-drafts/from-plan/{id}", planId).with(admin())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"expectedVersion\":0}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.packages[0].recipientName").value("Destinataire corrigé"))
+                .andExpect(jsonPath("$.packages[0].collectDeliveryFeeFromSeller").value(false)).andReturn();
+        ManualDispatchDraft next = objectMapper.readValue(editing.getResponse().getContentAsString(), ManualDispatchDraft.class);
+        mockMvc.perform(post("/api/admin/manual-dispatch-drafts/{id}/finalize", next.id()).with(admin())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"expectedVersion\":0}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.packages[0].recipientName").value("Destinataire corrigé"));
+        mockMvc.perform(get("/api/admin/manual-dispatch-drafts/for-plan/{id}", planId).with(admin()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.packages[0].collectDeliveryFeeFromSeller").value(true));
+    }
+
     private ManualDispatchDraft manualDraft(String key, List<UUID> courierIds) throws Exception {
         var result = mockMvc.perform(post("/api/admin/manual-dispatch-drafts").with(admin())
                 .header("Idempotency-Key", key).contentType(MediaType.APPLICATION_JSON)
