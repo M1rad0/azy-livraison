@@ -26,6 +26,7 @@ export interface ManualPackage {
   contact: string
   amountToCollectAriary: number
   mobileMoneyPaid: boolean
+  collectDeliveryFeeFromSeller?: boolean
   effectiveWeightKg: number
   desiredDeliveryTime?: string
   desiredDeliveryEndTime?: string

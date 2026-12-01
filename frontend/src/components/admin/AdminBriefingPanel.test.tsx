@@ -98,6 +98,55 @@ describe('Briefing dispatch views and text', () => {
     expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).not.toContain('034 99 999 99')
   })
 
+  it('regenerates both texts after a parcel correction even when plan and cash versions are unchanged', () => {
+    const original = finalized()
+    const { rerender } = render(<DispatchBriefingView draft={original} allowMessages />)
+    fireEvent.click(messageButton())
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'FR ancienne destination' } })
+    fireEvent.click(screen.getByRole('tab', { name: 'Malagasy' }))
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'MG ancienne destination' } })
+    const corrected = structuredClone(original)
+    corrected.packages[0].collectDeliveryFeeFromSeller = true
+    corrected.packages[1].destination.label = 'Nouveau repère'
+    corrected.packages[1].destination.query = 'Adresse complète à ne pas transmettre'
+    rerender(<DispatchBriefingView draft={corrected} allowMessages />)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(screen.getByRole('region', { name: 'Récupérations' })).toHaveTextContent('Frais de livraison à récupérer chez le vendeur : Destination 1')
+    fireEvent.click(screen.getByRole('button', { name: 'Générer le briefing' }))
+    expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toContain('Nouveau repère')
+    expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toContain("Frais de livraison alaina any amin'ny mpivarotra")
+    expect(screen.getByRole('textbox')).not.toHaveValue('MG ancienne destination')
+    fireEvent.click(screen.getByRole('tab', { name: 'Français' }))
+    expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toContain('Frais de livraison à récupérer chez le vendeur')
+    expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).not.toContain('Adresse complète à ne pas transmettre')
+    expect(screen.getByRole('textbox')).not.toHaveValue('FR ancienne destination')
+    expect(corrected.collections).toEqual(original.collections)
+    expect(corrected.deliveries).toEqual(original.deliveries)
+  })
+
+  it('checks current parcel details before copying instead of sending an obsolete pickup instruction', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    vi.stubGlobal('navigator', { clipboard: { writeText } })
+    panel()
+    await screen.findByRole('button', { name: 'Par livreur' })
+    fireEvent.click(messageButton())
+    await screen.findByRole('textbox')
+    const corrected = finalized()
+    corrected.packages[0].collectDeliveryFeeFromSeller = true
+    corrected.packages[1].destination.label = 'Repère corrigé au compte rendu'
+    vi.mocked(getManualDraftForPlan).mockResolvedValue(corrected)
+    fireEvent.click(screen.getByRole('button', { name: 'Copier le texte' }))
+    expect(await screen.findByText(/Les informations des colis ont changé/)).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(writeText).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Générer le briefing' }))
+    await screen.findByRole('textbox')
+    expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toContain('Repère corrigé au compte rendu')
+    expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toContain('Frais de livraison à récupérer chez le vendeur')
+    fireEvent.click(screen.getByRole('button', { name: 'Copier le texte' }))
+    await waitFor(() => expect(writeText).toHaveBeenCalledOnce())
+  })
+
   it('blocks message generation while a financial proposal needs revalidation', () => {
     render(<DispatchBriefingView draft={finalized()} allowMessages cashBatch={{ ...payoutBatch(), status: 'STALE' }} />)
     fireEvent.click(screen.getByRole('button', { name: 'Par livreur' }))

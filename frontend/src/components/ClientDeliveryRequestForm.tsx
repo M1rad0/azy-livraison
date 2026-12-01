@@ -194,6 +194,7 @@ export function ClientDeliveryRequestForm({
           contact: normalizePhoneNumber(item.contact),
           amountToCollectAriary: Number(item.amountToCollectAriary),
           mobileMoneyPaid: item.mobileMoneyPaid,
+          collectDeliveryFeeFromSeller: item.collectDeliveryFeeFromSeller ?? false,
           ...(item.weightKg ? { weightKg: Number(item.weightKg) } : {}),
           ...packageWindowInput(item),
         })),
@@ -339,6 +340,7 @@ export function ClientDeliveryRequestForm({
                       {formatOneHourWindow(item.desiredDeliveryTime, item.desiredDeliveryEndTime, undefined, item.deliveryTimePreference) && <span>{formatOneHourWindow(item.desiredDeliveryTime, item.desiredDeliveryEndTime, undefined, item.deliveryTimePreference)}</span>}
                       {item.weightKg && <span>{item.weightKg} kg</span>}
                       {item.faritra && <span>Faritra</span>}
+                      {item.collectDeliveryFeeFromSeller && <span>Frais chez le vendeur</span>}
                     </div>
                     <div className="client-package-row__actions">
                       <button type="button" aria-label={`Modifier le colis ${index + 1}`} onClick={() => setEditingIndex(index)}><Pencil aria-hidden="true" /></button>

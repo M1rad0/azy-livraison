@@ -54,6 +54,7 @@ function PickupList({ pickups }: { pickups: BriefingPickup[] }) {
     return <li key={pickup.id}><span className="briefing-order">{index + 1}</span><div>
       <strong>{place.title}</strong>{place.address && <span>{place.address}</span>}
       <small>{clients.join(' · ')} · {packages.length} colis</small>
+      {packages.some((item) => item.collectDeliveryFeeFromSeller) && <small>Frais de livraison à récupérer chez le vendeur : {packages.filter((item) => item.collectDeliveryFeeFromSeller).map((item) => item.destination?.label?.trim() || 'Lieu non renseigné').join(' · ')}</small>}
       <details><summary>Voir les colis à récupérer</summary><ul>{packages.map((item) => <li key={item.packageId}>{item.recipientName} — {dispatchPlaceText(item.destination)}</li>)}</ul></details>
     </div></li>
   })}</ol>
@@ -94,6 +95,11 @@ function cashSignature(batch?: CashBriefingBatch) {
   ]), (batch.courierTransfers ?? []).map((transfer) => [transfer.id, transfer.status, transfer.amountAriary,
     transfer.fromCourierAccountId, transfer.fromCourierName, transfer.toCourierAccountId, transfer.toCourierName,
   ])]) : ''
+}
+
+function draftSignature(draft: ManualDispatchDraft) {
+  return JSON.stringify([draft.id, draft.serviceDate, draft.status, draft.version, draft.finalPlanId,
+    draft.couriers, draft.pickups, draft.collections, draft.deliveries, draft.packages])
 }
 
 function BriefingTextDialog({ courierName, text, language, onLanguageChange, onChange, onClose, beforeCopy }: {
@@ -201,7 +207,8 @@ export function DispatchBriefingView({ draft, allowMessages = false, sellerConta
   const [language, setLanguage] = useState<BriefingLanguage>('fr')
   const [texts, setTexts] = useState<Record<string, Record<BriefingLanguage, string>>>({})
   const cashVersion = cashSignature(cashBatch)
-  useEffect(() => { setTexts({}); setEditing(undefined) }, [cashVersion])
+  const briefingVersion = JSON.stringify([draftSignature(draft), sellerContacts])
+  useEffect(() => { setTexts({}); setEditing(undefined) }, [cashVersion, briefingVersion])
   const closeEditor = useCallback(() => setEditing(undefined), [])
   const selected = couriers.find((item) => item.courier.courierId === courierId) ?? couriers[0]
   const selectedIndex = selected ? couriers.indexOf(selected) : -1
@@ -268,10 +275,25 @@ export function AdminBriefingPanel({ accessToken, date, history, busy = false, o
     .sort((a, b) => (b.revision ?? 0) - (a.revision ?? 0) || b.createdAt.localeCompare(a.createdAt))[0]
   const planId = active?.id
   const version = active?.version
+  const validationContext = useRef('')
+  validationContext.current = JSON.stringify([accessToken, date, planId, snapshot && draftSignature(snapshot.draft)])
   async function validateCash() {
     if (!planId) return false
+    const expectedContext = validationContext.current
     try {
-      const batches = await listCashBriefings(accessToken, planId)
+      const [batches, currentDraft] = await Promise.all([
+        listCashBriefings(accessToken, planId),
+        getManualDraftForPlan(planId, accessToken),
+      ])
+      if (validationContext.current !== expectedContext) return false
+      if (!currentDraft || currentDraft.status !== 'FINALIZED' || currentDraft.serviceDate !== date
+        || (currentDraft.finalPlanId && currentDraft.finalPlanId !== planId)) {
+        setCashReady(false); setCashMessage('Le dispatch a changé. Actualisez le briefing avant de le transmettre.'); return false
+      }
+      if (!snapshot || draftSignature(currentDraft) !== draftSignature(snapshot.draft)) {
+        setSnapshot({ planId, draft: currentDraft, sellerContacts: snapshot?.sellerContacts })
+        setCashMessage('Les informations des colis ont changé. Rouvrez le texte ; les versions FR et MG seront régénérées.'); return false
+      }
       const current = batches.find((b) => ['ACTIVE', 'STALE', 'COMPLETED'].includes(b.status))
       if (current?.status === 'STALE' || cashSignature(current) !== cashSignature(cashBatch)) {
         setCashBatch(current); setCashMessage('Les caisses ou les versements ont changé. Actualisez puis rouvrez le texte ; les versions FR et MG seront régénérées.'); return false

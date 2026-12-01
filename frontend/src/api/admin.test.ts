@@ -14,12 +14,14 @@ import {
   getDeliveryDay,
   getDeliveryPricingPolicy,
   getAdminQueue,
+  getAdminDeliveryRequest,
   listDeliveryRequests,
   recalculateExpressFuel,
   reopenDeliveryClient,
   updateExpressFuel,
   updateOperationalSettings,
   updateDeliveryPricingPolicy,
+  updateAdminDeliveryPackageReportDetails,
   type AdminQueue,
   type DispatchPlan,
   type OperationalSettings,
@@ -72,6 +74,24 @@ describe('API administrateur', () => {
         headers: expect.objectContaining({ Authorization: 'Bearer admin-token' }),
       }),
     )
+  })
+
+  it('charge une demande complète et corrige les détails au compte rendu avec la version et l’instruction des frais', async () => {
+    const response = { id: 'request/1', packages: [] }
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => response })
+    vi.stubGlobal('fetch', fetchMock)
+    const controller = new AbortController()
+    await expect(getAdminDeliveryRequest('request/1', 'admin-token', controller.signal)).resolves.toBe(response)
+    expect(fetchMock).toHaveBeenCalledWith('/api/admin/delivery-requests/request%2F1', expect.objectContaining({
+      signal: controller.signal, headers: expect.objectContaining({ Authorization: 'Bearer admin-token' }),
+    }))
+    const input = { recipientName: 'Miora', faritra: false, destination: { label: 'Bureau', latitude: -18.9, longitude: 47.5 },
+      contact: '0340000000', amountToCollectAriary: 25000, mobileMoneyPaid: false, collectDeliveryFeeFromSeller: true }
+    await expect(updateAdminDeliveryPackageReportDetails('package/1', 7, input, 'admin-token')).resolves.toBe(response)
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/admin/delivery-packages/package%2F1/report-details', expect.objectContaining({
+      method: 'PUT', body: JSON.stringify({ expectedVersion: 7, ...input }),
+      headers: expect.objectContaining({ Authorization: 'Bearer admin-token' }),
+    }))
   })
 
   it('envoie un dispatch via siège avec une clé d’idempotence', async () => {

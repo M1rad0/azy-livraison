@@ -15,9 +15,10 @@ export const CLIENT_PACKAGE_CSV_COLUMNS = [
   'recipient_name', 'destination_label', 'destination_query', 'latitude', 'longitude',
   'contact', 'amount_to_collect_ariary', 'faritra', 'mobile_money_paid', 'weight_kg',
   'desired_delivery_time', 'desired_delivery_end_time', 'delivery_time_preference',
+  'collect_delivery_fee_from_seller',
 ] as const
 
-export const CLIENT_PACKAGE_CSV_TEMPLATE = `${CLIENT_PACKAGE_CSV_COLUMNS.join(';')}\nMiora;Bureau Ankorondrano;Ankorondrano, Antananarivo;;;0340000000;25000;non;non;1,5;14:00;15:30;CUSTOM\nRakoto;Boutique Analakely;;-18.9089;47.5212;0320000000;15000;non;oui;;;;NONE\n`
+export const CLIENT_PACKAGE_CSV_TEMPLATE = `${CLIENT_PACKAGE_CSV_COLUMNS.join(';')}\nMiora;Bureau Ankorondrano;Ankorondrano, Antananarivo;;;0340000000;25000;non;non;1,5;14:00;15:30;CUSTOM;non\nRakoto;Boutique Analakely;;-18.9089;47.5212;0320000000;15000;non;oui;;;;NONE;oui\n`
 export const MAX_CLIENT_PACKAGES = 500
 export const MAX_CLIENT_PACKAGE_CSV_BYTES = 10 * 1024 * 1024
 
@@ -202,6 +203,7 @@ export function parseClientPackageCsv(content: string, requestKind: DeliveryRequ
         weightKg: weight === undefined ? '' : String(weight),
         faritra: boolean('faritra'),
         mobileMoneyPaid: boolean('mobile_money_paid'),
+        collectDeliveryFeeFromSeller: boolean('collect_delivery_fee_from_seller'),
         desiredDeliveryTime,
         desiredDeliveryEndTime,
         deliveryTimePreference,

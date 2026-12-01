@@ -1811,7 +1811,7 @@
 
 @media (max-width: 1040px) {
   .admin-day-package { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .admin-day-package__actions { grid-column: 1 / -1; flex-direction: row !important; }
+  .admin-day-package__actions { grid-column: 1 / -1; flex-direction: row !important; flex-wrap: wrap; justify-content: flex-end; }
   .admin-client-closure__summary { grid-template-columns: minmax(210px, 1fr) auto repeat(3, minmax(85px, auto)); }
   .admin-client-closure__identity { grid-column: 1 / -1; }
   .admin-client-reports > article { grid-template-columns: minmax(180px, 1fr) repeat(3, auto); }

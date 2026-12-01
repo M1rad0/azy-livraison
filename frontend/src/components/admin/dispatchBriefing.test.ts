@@ -185,7 +185,7 @@ describe('dispatch briefing model', () => {
     draft.packages[2].deliveryTimePreference = 'MORNING'
     const text = generateCourierBriefing(buildDispatchBriefing(draft).couriers[2], '2026-11-15')
     expect(text).toContain('Briefing du 15/11/2026 — Marie')
-    expect(text).toContain('Pharmacie du coin · Analakely, Antananarivo — contact : 034 11 222 33 — à encaisser : 5000 Ar — créneau : 08:30–11:45')
+    expect(text).toContain('Pharmacie du coin — contact : 034 11 222 33 — à encaisser : 5000 Ar — créneau : 08:30–11:45')
     expect(text).toContain('créneau : Matin')
     expect(text).not.toMatch(/Lova|Rakoto|Boutique|Destinataire|Analamanga|Madagascar|SECRET MEETING PLACE|p1|c1|3500|92|latitude|longitude/)
     expect(text.indexOf('Récupérations :')).toBeLessThan(text.indexOf('Échanges :'))
@@ -252,15 +252,15 @@ describe('dispatch briefing model', () => {
     draft.deliveries = [{ packageId: 'p1', courierId: 'c2', order: 0 }, { packageId: 'p2', courierId: 'c2', order: 1 }, { packageId: 'p3', courierId: 'c2', order: 2 }]
     const couriers = buildDispatchBriefing(draft).couriers
     const collectionText = generateCourierBriefing(couriers[0], draft.serviceDate).split('\n\nÉchanges :')[1]
-    expect(collectionText).toContain('- Gare routière · Ambodivona, Antananarivo — contact : 034 11 111 11')
-    expect(collectionText).toContain('- Gare routière · Ambodivona, Antananarivo — contact : 034 22 222 22')
+    expect(collectionText).toContain('- Gare routière — contact : 034 11 111 11')
+    expect(collectionText).toContain('- Gare routière — contact : 034 22 222 22')
     const deliveryText = generateCourierBriefing(couriers[1], draft.serviceDate)
     const exchanges = deliveryText.split('\n\nÉchanges :')[1].split('\n\nTa liste finale de colis :')[0]
-    expect(exchanges).toContain('- Gare routière · Ambodivona, Antananarivo — contact : 034 11 111 11')
-    expect(exchanges).toContain('- Gare routière · Ambodivona, Antananarivo — contact : 034 22 222 22')
+    expect(exchanges).toContain('- Gare routière — contact : 034 11 111 11')
+    expect(exchanges).toContain('- Gare routière — contact : 034 22 222 22')
     const final = deliveryText.split('\n\nTa liste finale de colis :')[1]
-    expect(final).toContain('1. Gare routière · Ambodivona, Antananarivo — contact : 034 11 111 11 — à encaisser : 5000 Ar')
-    expect(final).toContain('2. Gare routière · Ambodivona, Antananarivo — contact : 034 22 222 22 — à encaisser : 5000 Ar')
+    expect(final).toContain('1. Gare routière — contact : 034 11 111 11 — à encaisser : 5000 Ar')
+    expect(final).toContain('2. Gare routière — contact : 034 22 222 22 — à encaisser : 5000 Ar')
     expect(deliveryText.split('\n\nÉchanges :')[1]).not.toMatch(/Boutique|Destinataire|Analamanga|Madagascar/)
     expect(final.match(/034 11 111 11/g)).toHaveLength(1)
     expect(final.match(/034 22 222 22/g)).toHaveLength(1)
@@ -316,8 +316,8 @@ describe('dispatch briefing model', () => {
     expect(malagasy).toContain("Entana alaina :\n1. Retrait sud — Boutique — laharan'ny mpivarotra : 034 99 999 99 — 1 entana.")
     expect(malagasy).toContain("Fifanakalozana entana :\nMiona amin'i Marie sy Baptiste.")
     expect(malagasy).toContain("Omena an'i Marie :\n- Destination 3 — laharana : 034")
-    expect(malagasy).toContain("Alaina any amin'i Baptiste :\n- Gare routière · Ambodivona, Antananarivo — laharana : 034 22 222 22")
-    expect(malagasy).toContain('Ireto avy ny livraisons ataonao :\n1. Gare routière · Ambodivona, Antananarivo — laharana : 034 22 222 22 — vola alaina : 5000 Ar — fotoana : 08:30–10:45')
+    expect(malagasy).toContain("Alaina any amin'i Baptiste :\n- Gare routière — laharana : 034 22 222 22")
+    expect(malagasy).toContain('Ireto avy ny livraisons ataonao :\n1. Gare routière — laharana : 034 22 222 22 — vola alaina : 5000 Ar — fotoana : 08:30–10:45')
     expect(malagasy.split('\n\nFifanakalozana entana :')[1]).not.toMatch(/Boutique|Destinataire|Analamanga|Madagascar/)
     expect(malagasy).not.toMatch(/Récupérations :|Échanges :|Rencontre avec|Donner à|Prendre chez|Ta liste finale/)
     expect(generateCourierBriefing(courier, '2026-11-15', contacts, 'fr')).toBe(french)
@@ -360,5 +360,59 @@ describe('dispatch briefing model', () => {
     const unavailable = generateCourierBriefing(courier, draft.serviceDate, {}, 'mg')
     expect(unavailable).toContain("laharan'ny mpivarotra tsy azo alaina")
     expect(unavailable).not.toContain('contact non renseigné')
+  })
+
+  it.each(['fr', 'mg'] as const)('uses only the actual place labels throughout the %s text, including labels containing commas', (language) => {
+    const draft = allocatedFixture()
+    draft.pickups[0].location = { ...draft.pickups[0].location, label: 'Portail rouge, bâtiment B', query: 'ADRESSE_RETRAIT, Commune, Région' }
+    draft.packages[0].destination = { ...draft.packages[0].destination, label: 'Pharmacie, entrée de droite', destinationQuery: 'ADRESSE_DESTINATION, Commune, Région' }
+    const model = buildDispatchBriefing(draft)
+    const messages = model.couriers.map((courier) => generateCourierBriefing(courier, draft.serviceDate, undefined, language))
+    expect(messages[0]).toContain('Portail rouge, bâtiment B')
+    expect(messages[0]).toContain('Pharmacie, entrée de droite')
+    expect(messages[2]).toContain('Pharmacie, entrée de droite')
+    for (const message of messages) expect(message).not.toMatch(/ADRESSE_RETRAIT|ADRESSE_DESTINATION|Commune|Région/)
+  })
+
+  it.each(['fr', 'mg'] as const)('does not fall back to full addresses when an old %s snapshot has no label', (language) => {
+    const draft = allocatedFixture()
+    draft.pickups[0].location = { ...draft.pickups[0].location, label: ' ', query: 'ADRESSE_RETRAIT_INCONNUE' }
+    draft.packages[0].destination = { ...draft.packages[0].destination, label: '', query: 'ADRESSE_COLIS_INCONNUE' }
+    const messages = buildDispatchBriefing(draft).couriers.map((courier) => generateCourierBriefing(courier, draft.serviceDate, undefined, language))
+    expect(messages[0]).toContain(language === 'fr' ? 'Lieu non renseigné' : 'Toerana tsy voatondro')
+    expect(messages[2]).toContain(language === 'fr' ? 'Lieu non renseigné' : 'Toerana tsy voatondro')
+    expect(messages.join('\n')).not.toMatch(/ADRESSE_RETRAIT_INCONNUE|ADRESSE_COLIS_INCONNUE/)
+    // Historical JSON may even omit a location object; do not throw or invent an address.
+    Object.assign(draft.pickups[0], { location: null })
+    Object.assign(draft.packages[0], { destination: null })
+    for (const courier of buildDispatchBriefing(draft).couriers) {
+      expect(() => generateCourierBriefing(courier, draft.serviceDate, undefined, language)).not.toThrow()
+    }
+  })
+
+  it.each(['fr', 'mg'] as const)('adds the seller fee instruction only to the pickup courier in %s without changing amounts', (language) => {
+    const draft = allocatedFixture()
+    const before = buildDispatchBriefing(draft).couriers.map((courier) => generateCourierBriefing(courier, draft.serviceDate, undefined, language))
+    draft.packages[0].collectDeliveryFeeFromSeller = true
+    draft.packages[1].collectDeliveryFeeFromSeller = false
+    const unchanged = structuredClone(draft)
+    const messages = buildDispatchBriefing(draft).couriers.map((courier) => generateCourierBriefing(courier, draft.serviceDate, undefined, language))
+    const feeLabel = language === 'fr' ? 'Frais de livraison à récupérer chez le vendeur' : "Frais de livraison alaina any amin'ny mpivarotra"
+    expect(messages[0]).toContain(`${feeLabel} :\n   - Destination 1`)
+    expect(messages[0].split(feeLabel)[1].split('\n\n')[0]).not.toContain('Destination 2')
+    expect(messages[1]).not.toContain(feeLabel)
+    expect(messages[2]).not.toContain(feeLabel)
+    const exchangeHeading = language === 'fr' ? '\n\nÉchanges :' : '\n\nFifanakalozana entana :'
+    messages.forEach((message, index) => expect(message.split(exchangeHeading)[1]).toBe(before[index].split(exchangeHeading)[1]))
+    expect(draft).toEqual(unchanged)
+  })
+
+  it('identifies the correct seller when several sellers share one pickup', () => {
+    const draft = allocatedFixture()
+    draft.packages[0] = { ...draft.packages[0], serviceClientName: 'Vendeur A', ownerAccountId: 'seller-a', collectDeliveryFeeFromSeller: true }
+    draft.packages[1] = { ...draft.packages[1], serviceClientName: 'Vendeur B', ownerAccountId: 'seller-b' }
+    const message = generateCourierBriefing(buildDispatchBriefing(draft).couriers[0], draft.serviceDate)
+    expect(message).toContain('Frais de livraison à récupérer chez le vendeur (Vendeur A) :\n   - Destination 1')
+    expect(message).not.toContain('Frais de livraison à récupérer chez le vendeur (Vendeur B)')
   })
 })

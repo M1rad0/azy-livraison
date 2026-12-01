@@ -166,8 +166,8 @@ describe('ClientDeliveryRequestForm', () => {
     expect(searchAddress).toHaveBeenCalledWith(expect.any(String), 'admin-token', expect.any(AbortSignal), { purpose: 'DESTINATION', requestKind: 'NORMAL', clientAccountId: 'client-42' })
     fireEvent.click(screen.getByRole('button', { name: 'Envoyer la demande' }))
     await waitFor(() => expect(createRequest).toHaveBeenCalledWith(expect.objectContaining({ packages: [
-      expect.objectContaining({ recipientName: 'Miora', contact: '0340000000', amountToCollectAriary: 25000, faritra: false, mobileMoneyPaid: false, weightKg: 1.5, desiredDeliveryTime: '14:00', destination: expect.objectContaining({ label: 'Bureau Ankorondrano', latitude: -18.88, query: 'Ankorondrano, Antananarivo, Madagascar' }) }),
-      expect.objectContaining({ recipientName: 'Rakoto', mobileMoneyPaid: true, destination: expect.objectContaining({ latitude: -18.9089 }) }),
+      expect.objectContaining({ recipientName: 'Miora', contact: '0340000000', amountToCollectAriary: 25000, faritra: false, mobileMoneyPaid: false, collectDeliveryFeeFromSeller: false, weightKg: 1.5, desiredDeliveryTime: '14:00', destination: expect.objectContaining({ label: 'Bureau Ankorondrano', latitude: -18.88, query: 'Ankorondrano, Antananarivo, Madagascar' }) }),
+      expect.objectContaining({ recipientName: 'Rakoto', mobileMoneyPaid: true, collectDeliveryFeeFromSeller: true, destination: expect.objectContaining({ latitude: -18.9089 }) }),
     ] })))
   })
 

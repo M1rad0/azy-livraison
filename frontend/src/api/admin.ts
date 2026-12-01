@@ -53,6 +53,7 @@ export interface DeliveryPackage {
   contact: string
   amountToCollectAriary: number
   mobileMoneyPaid: boolean
+  collectDeliveryFeeFromSeller?: boolean
   desiredDeliveryTime?: string | null
   desiredDeliveryEndTime?: string | null
   desiredDeliveryEndsNextDay?: boolean
@@ -486,6 +487,7 @@ export interface DailyOperationPackage {
   contact: string
   amountToCollectAriary: number
   mobileMoneyPaid: boolean
+  collectDeliveryFeeFromSeller?: boolean
   pricingZoneId?: string | null
   pricingZoneName?: string | null
   deliveryFeeAriary?: number | null
@@ -908,6 +910,10 @@ export function listDeliveryRequests(
   return adminRequest<DeliveryRequest[]>(`delivery-requests${suffix}`, accessToken, { signal })
 }
 
+export function getAdminDeliveryRequest(id: string, accessToken: string, signal?: AbortSignal) {
+  return adminRequest<DeliveryRequest>(`delivery-requests/${encodeURIComponent(id)}`, accessToken, { signal })
+}
+
 export function getOperationalSettings(accessToken: string, signal?: AbortSignal) {
   return adminRequest<OperationalSettings>('settings', accessToken, { signal })
 }
@@ -976,6 +982,7 @@ export function createAdminDeliveryRequest(
       contact: string
       amountToCollectAriary: number
       mobileMoneyPaid: boolean
+      collectDeliveryFeeFromSeller?: boolean
       weightKg?: number
       desiredDeliveryTime?: string
       desiredDeliveryEndTime?: string
@@ -1022,6 +1029,11 @@ export function quoteAdminDeliveryPrice(
 
 export function updateAdminDeliveryPackage(packageId: string, expectedVersion: number, input: CreateDeliveryPackageInput, accessToken: string) {
   return adminRequest<DeliveryRequest>(`delivery-packages/${encodeURIComponent(packageId)}`, accessToken,
+    jsonRequest('PUT', { expectedVersion, ...input }))
+}
+
+export function updateAdminDeliveryPackageReportDetails(packageId: string, expectedVersion: number, input: CreateDeliveryPackageInput, accessToken: string) {
+  return adminRequest<DeliveryRequest>(`delivery-packages/${encodeURIComponent(packageId)}/report-details`, accessToken,
     jsonRequest('PUT', { expectedVersion, ...input }))
 }
 
