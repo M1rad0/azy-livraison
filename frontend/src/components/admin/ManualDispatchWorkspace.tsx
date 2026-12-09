@@ -8,7 +8,7 @@ import { ManualDispatchMap } from './ManualDispatchMap'
 import { asConfirmedLocation, errorMessage, formatAriary, formatDate, vehicleLabel } from './adminHelpers'
 import { dispatchPlace, dispatchPlaceText as locationLabel } from './manualDispatchPresentation'
 import { assignmentIds, assignPoint, changeManualStep, packageCollector } from './manualDispatchLayout'
-import { groupByGeography, manualDispatchCourierColor } from './manualDispatchGeography'
+import { deliveryAxes, groupByGeography, manualDispatchCourierColor } from './manualDispatchGeography'
 import { automaticallyAssignPhase } from './manualDispatchAutomatic'
 import './ManualDispatchWorkspace.css'
 import { formatOneHourWindow } from '../../deliveryWindows'
@@ -48,9 +48,9 @@ export function ManualDispatchWorkspace({ accessToken, draft, onDraftChange, onF
   const missingPickups = working.pickups.filter((p) => !working.collections.some((c) => c.pickupId === p.id)).length
   const missingPackages = working.packages.filter((p) => !working.deliveries.some((d) => d.packageId === p.packageId)).length
   const courierOptions = working.couriers.map((c) => ({ id: c.courierId, name: c.name, contact: c.contact, active: true }))
-  const groups = useMemo(() => groupByGeography(phase === 'COLLECTION'
-    ? working.pickups.map((p) => ({ id: p.id, location: p.location }))
-    : working.packages.map((p) => ({ id: p.packageId, location: p.destination })), working.hub), [working.pickups, working.packages, working.hub, phase])
+  const groups = useMemo(() => phase === 'COLLECTION'
+    ? groupByGeography(working.pickups.map((p) => ({ id: p.id, location: p.location })), working.hub)
+    : deliveryAxes(working.packages.map((p) => ({ id: p.packageId, location: p.destination }))), [working.pickups, working.packages, working.hub, phase])
 
   useEffect(() => {
     if (!dirty) return
@@ -147,7 +147,7 @@ export function ManualDispatchWorkspace({ accessToken, draft, onDraftChange, onF
     const assignments = phase === 'COLLECTION' ? current.collections : current.deliveries
     if (assignments.length && !window.confirm(phase === 'COLLECTION'
       ? 'Remplacer les affectations de récupération par une proposition automatique ? Les livraisons resteront inchangées et vous pourrez annuler cette proposition.'
-      : 'Remplacer les affectations de livraison par une proposition automatique ? Les récupérations resteront inchangées et vous pourrez annuler cette proposition.')) return
+      : 'Proposer des tournées courtes entre les destinations, avec échanges possibles et créneaux indicatifs ? Les récupérations resteront inchangées et vous pourrez annuler cette proposition.')) return
     const controller = new AbortController()
     automaticAbort.current = controller; setAutomating(true); setMessage(undefined)
     try {
@@ -284,7 +284,7 @@ export function ManualDispatchWorkspace({ accessToken, draft, onDraftChange, onF
     <footer className="manual-workspace__footer"><button type="button" className="admin-button admin-button--ghost" aria-label="Abandonner le brouillon" title="Abandonner le brouillon" disabled={!editable} onClick={() => void abandon()}><Trash2 /><span>Abandonner</span></button>
       {working.step !== 'REVIEW' && <button type="button" className="admin-button admin-button--ghost manual-workspace__automatic"
         aria-label={phase === 'COLLECTION' ? 'Répartition automatique des récupérations' : 'Répartition automatique des livraisons'}
-        title="Proposer des trajets courts en regroupant les lieux proches, sans tenir compte du poids."
+        title={phase === 'COLLECTION' ? 'Proposer des récupérations proches des départs, sans tenir compte du poids.' : 'Regrouper les destinations proches sur cinq axes souples, avec échanges libres et horaires indicatifs.'}
         disabled={!editable || !working.couriers.length || !(phase === 'COLLECTION' ? working.pickups.length : working.packages.length) || (phase === 'DELIVERY' && !!missingPickups)} onClick={() => void autoAssign()}>
         {automating ? <LoaderCircle className="admin-spin" aria-hidden="true" /> : <WandSparkles aria-hidden="true" />}<span>{automating ? 'Calcul en cours…' : 'Répartition automatique'}</span></button>}
       <div className="admin-toolbar">{working.step !== 'COLLECTION' && <button type="button" className="admin-button admin-button--ghost" disabled={!editable} onClick={() => go(working.step === 'REVIEW' ? 'DELIVERY' : 'COLLECTION')}>Retour</button>}
