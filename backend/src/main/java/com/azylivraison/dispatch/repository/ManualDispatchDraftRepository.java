@@ -10,6 +10,7 @@ import com.azylivraison.dispatch.service.DispatchConflictException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 import tools.jackson.databind.ObjectMapper;
+import com.azylivraison.dispatch.domain.DispatchSourcePackage;
 
 @Repository
 public class ManualDispatchDraftRepository {
@@ -41,15 +42,45 @@ public class ManualDispatchDraftRepository {
             if (!hash.equals(rs.getString("request_hash"))) {
                 throw new DispatchConflictException("Cette clé a déjà été utilisée avec une autre sélection.");
             }
-            return mapper.readValue(rs.getString("snapshot_json"), ManualDispatchDraft.class);
+            return readSnapshot(rs.getString("snapshot_json"));
         }, actor, key);
         return rows.stream().findFirst();
     }
 
     private Optional<ManualDispatchDraft> read(String where, Object value) {
         return jdbc.query("SELECT snapshot_json FROM manual_dispatch_draft WHERE " + where,
-                (rs, n) -> mapper.readValue(rs.getString("snapshot_json"), ManualDispatchDraft.class), value)
+                (rs, n) -> readSnapshot(rs.getString("snapshot_json")), value)
                 .stream().findFirst();
+    }
+
+    private ManualDispatchDraft readSnapshot(String json) {
+        ManualDispatchDraft draft = mapper.readValue(json, ManualDispatchDraft.class);
+        var tree = mapper.readTree(json);
+        if ("DRAFT".equals(draft.status())) {
+            java.util.Map<UUID, Long> legacyFees = new java.util.HashMap<>();
+            for (var item : tree.path("packages")) {
+                // Only enrich the new field when absent in pre-upgrade drafts. Explicit
+                // nulls and every historical business input remain optimistically checked.
+                if (!item.has("finalDeliveryFeeAriary")) {
+                    var values = jdbc.queryForList("SELECT final_delivery_fee_ariary FROM delivery_package WHERE id = ?",
+                            Long.class, UUID.fromString(item.path("packageId").asText()));
+                    Long fee = values.isEmpty() ? null : values.getFirst();
+                    legacyFees.put(UUID.fromString(item.path("packageId").asText()), fee);
+                }
+            }
+            if (!legacyFees.isEmpty()) {
+                var packages = draft.packages().stream().map(p -> !legacyFees.containsKey(p.packageId()) ? p
+                        : new DispatchSourcePackage(p.packageId(), p.deliveryRequestId(), p.ownerAccountId(),
+                                p.serviceClientName(), p.requestedDate(), p.pickup(), p.recipientName(), p.faritra(),
+                                p.destination(), p.contact(), p.amountToCollectAriary(), p.mobileMoneyPaid(),
+                                p.pricingSnapshot(), p.effectiveWeightKg(), p.desiredDeliveryTime(), p.desiredDeliveryEndTime(),
+                                p.deliveryTimePreference(), p.collectDeliveryFeeFromSeller(), legacyFees.get(p.packageId()),
+                                p.heldByCourierId())).toList();
+                return new ManualDispatchDraft(draft.id(), draft.serviceDate(), draft.version(), draft.status(), draft.step(),
+                        draft.hub(), draft.couriers(), packages, draft.pickups(), draft.collections(), draft.deliveries(), draft.finalPlanId());
+            }
+        }
+        return draft;
     }
 
     public void insert(ManualDispatchDraft draft, UUID actor, String key, String hash) {

@@ -370,6 +370,7 @@ public class DeliveryRequestService {
                 settings.dailyPackageLimit(), current, 1, projected, false, false, DeliveryRequestStatus.PENDING,
                 0, now, now, List.of(clone));
         repository.insert(rescheduled, actorId);
+        repository.copyParcelCustody(source.id(), newPackageId);
         repository.retireRescheduledPackage(source, newRequestId, newPackageId, target, actorId, now);
         if (request.requestKind() == DeliveryRequestKind.NORMAL)
             manualDispatch.synchronizePendingPackages(request.requestedDate(), actorId);

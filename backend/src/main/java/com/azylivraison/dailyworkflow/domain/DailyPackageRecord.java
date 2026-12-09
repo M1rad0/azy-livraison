@@ -2,12 +2,14 @@ package com.azylivraison.dailyworkflow.domain;
 
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalTime;
 import java.util.UUID;
 
 import com.azylivraison.delivery.domain.ConfirmedLocation;
 import com.azylivraison.delivery.domain.DeliveryPackageOutcome;
 import com.azylivraison.delivery.domain.DeliveryPackageStatus;
 import com.azylivraison.delivery.domain.DeliveryRequestKind;
+import com.azylivraison.delivery.domain.DeliveryTimePreference;
 import com.azylivraison.pricing.domain.PricingDistanceMode;
 
 public record DailyPackageRecord(
@@ -53,7 +55,10 @@ public record DailyPackageRecord(
         String actualCourierVehicleType,
         Instant estimatedDeliveryAt,
         Instant priorityAt,
-        long version) {
+        long version,
+        LocalTime desiredDeliveryTime,
+        LocalTime desiredDeliveryEndTime,
+        DeliveryTimePreference deliveryTimePreference) {
 
     public boolean finalState() {
         return finalOutcome != null;

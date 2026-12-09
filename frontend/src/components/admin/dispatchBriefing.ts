@@ -78,6 +78,9 @@ export function buildDispatchBriefing(draft: ManualDispatchDraft): DispatchBrief
     for (const id of pickup.packageIds) {
       if (!packageById.has(id)) {
         warnings.add('Un point de récupération fait référence à un colis absent du dispatch.')
+      } else if (packageById.get(id)?.heldByCourierId) {
+        // Already-held packages start with their custodian, never at the seller's pickup.
+        continue
       } else if (packagePickup.has(id)) {
         warnings.add('Un colis est associé plusieurs fois à une récupération.')
       } else {
@@ -120,7 +123,9 @@ export function buildDispatchBriefing(draft: ManualDispatchDraft): DispatchBrief
     }
   }
   for (const item of packageById.values()) {
-    if (!packagePickup.has(item.packageId)) warnings.add(`Le point de récupération de ${recipient(item)} est absent du dispatch.`)
+    if (item.heldByCourierId) {
+      if (!courierById.has(item.heldByCourierId)) warnings.add(`Le livreur détenant ${recipient(item)} est absent du dispatch.`)
+    } else if (!packagePickup.has(item.packageId)) warnings.add(`Le point de récupération de ${recipient(item)} est absent du dispatch.`)
     if (!delivered.has(item.packageId)) warnings.add(`Aucun livreur n’est affecté à la livraison de ${recipient(item)}.`)
   }
 
@@ -188,7 +193,8 @@ const BRIEFING_LABELS = {
     meet: 'Rencontre avec', and: ' et ', give: 'Donner à', take: 'Prendre chez',
     deliveries: 'Ta liste finale de colis :', noDeliveries: 'Aucune livraison.',
     contact: 'contact :', contactMissing: 'contact non renseigné',
-    collect: 'à encaisser :', window: 'créneau :', sellerFee: 'Frais de livraison à récupérer chez le vendeur',
+    parcelCost: 'coût du colis :', deliveryFee: 'frais de livraison :', totalWithDelivery: 'total avec frais de livraison :',
+    amountUnavailable: 'indisponible', window: 'créneau :', sellerFee: 'Frais de livraison à récupérer chez le vendeur',
   },
   mg: {
     header: 'Toromarika ny', courierUnknown: 'Mpanatitra tsy voatondro', locationUnknown: 'Toerana tsy voatondro',
@@ -199,7 +205,8 @@ const BRIEFING_LABELS = {
     meet: "Miona amin'i", and: ' sy ', give: "Omena an'i", take: "Alaina any amin'i",
     deliveries: 'Ireto avy ny livraisons ataonao :', noDeliveries: 'Tsy misy livraison.',
     contact: 'laharana :', contactMissing: 'laharana tsy voatondro',
-    collect: 'vola alaina :', window: 'fotoana :', sellerFee: "Frais de livraison alaina any amin'ny mpivarotra",
+    parcelCost: "vidin'ny entana :", deliveryFee: 'frais de livraison :', totalWithDelivery: 'totaly misy frais de livraison :',
+    amountUnavailable: 'tsy voatondro', window: 'fotoana :', sellerFee: "Frais de livraison alaina any amin'ny mpivarotra",
   },
 } as const
 
@@ -207,6 +214,23 @@ function packageDescription(item: ManualPackage, language: BriefingLanguage) {
   const labels = BRIEFING_LABELS[language]
   const contact = text(item.contact)
   return `${text(item.destination?.label) || labels.locationUnknown} — ${contact ? `${labels.contact} ${contact}` : labels.contactMissing}`
+}
+
+function packageAmounts(item: ManualPackage, language: BriefingLanguage) {
+  const labels = BRIEFING_LABELS[language]
+  // The recorded amount already includes delivery: never add the fee a second time.
+  // Historical snapshots may only contain the calculated fee, or no fee at all.
+  const recordedFee = item.finalDeliveryFeeAriary ?? item.pricingSnapshot?.deliveryFeeAriary
+  const fee = typeof recordedFee === 'number' && Number.isSafeInteger(recordedFee) && recordedFee >= 0
+    ? recordedFee : undefined
+  const money = (value: number | undefined) => value === undefined
+    ? labels.amountUnavailable
+    : `${new Intl.NumberFormat('fr-FR', { useGrouping: false }).format(value)} Ar`
+  return [
+    `${labels.parcelCost} ${money(fee === undefined ? undefined : item.amountToCollectAriary - fee)}`,
+    `${labels.deliveryFee} ${money(fee)}`,
+    `${labels.totalWithDelivery} ${money(item.amountToCollectAriary)}`,
+  ]
 }
 
 function displayDate(value: string) {
@@ -275,7 +299,7 @@ export function generateCourierBriefing(
       : formattedWindow
     const details = [
       packageDescription(item, language),
-      `${labels.collect} ${new Intl.NumberFormat('fr-FR', { useGrouping: false }).format(item.amountToCollectAriary)} Ar`,
+      ...packageAmounts(item, language),
       window ? `${labels.window} ${window}` : undefined,
     ].filter(Boolean)
     lines.push(`${index + 1}. ${details.join(' — ')}`)

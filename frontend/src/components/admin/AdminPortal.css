@@ -1527,6 +1527,8 @@
 .admin-outcome-dialog > header > button, .admin-carry-dialog > header > button { display: grid; width: 2rem; height: 2rem; padding: 0; place-items: center; color: var(--admin-ink-soft); background: transparent; border: 0; border-radius: .55rem; cursor: pointer; }
 .admin-outcome-dialog__body, .admin-carry-dialog__body { display: grid; gap: .85rem; padding: 1rem 1.1rem; }
 .admin-carry-dialog__body > p { margin: 0; color: var(--admin-ink-soft); font-size: .7rem; line-height: 1.55; }
+.client-form-grid.admin-reschedule-fields { grid-template-columns: minmax(0, 1fr); padding-top: 0; }
+.admin-carry-dialog__body > fieldset { padding: 0; }
 .admin-outcome-dialog > footer, .admin-carry-dialog > footer { display: flex; justify-content: flex-end; gap: .5rem; padding: .85rem 1.1rem 1.1rem; border-top: 1px solid var(--admin-line); }
 .admin-outcome-package-summary { display: grid; grid-template-columns: repeat(3, 1fr); gap: .5rem; }
 .admin-outcome-package-summary > div { display: flex; flex-direction: column; padding: .6rem; background: #f7f9fb; border-radius: .7rem; }

@@ -636,6 +636,83 @@ class DailyWorkflowApiIntegrationTest {
     }
 
     @Test
+    void customizesOnlyTheSuccessorAndKeepsItsHolderTariffAndOriginalAudit() throws Exception {
+        UUID source = packageId(createRequest(CLIENT_ID, SERVICE_DATE, 1), 0);
+        installPlan(SERVICE_DATE, List.of(source));
+        // A real handler differs from the final courier selected after dispatch exchanges.
+        updateOutcome(source, "DELIVERED", 30000L, 1);
+        updateOutcome(source, "POSTPONED", null, 2);
+        closeClient(CLIENT_ID, 0);
+        mockMvc.perform(get("/api/admin/delivery-packages/postponed").with(admin()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].suggestedHolderCourierId").value(ACTUAL_COURIER_ID.toString()))
+                .andExpect(jsonPath("$[0].suggestedHolderCourierName").value("Livreur réel"));
+        var sourceBefore = jdbcTemplate.queryForMap("SELECT * FROM delivery_package WHERE id = ?", source);
+        String input = """
+                        {"targetDate":"%s","version":3,"heldByCourierId":"%s",
+                         "packageDetails":{"recipientName":"Destinataire corrigé","faritra":true,
+                           "destination":{"label":"Portail bleu","query":"Nouvelle adresse","latitude":-18.92,"longitude":47.54},
+                           "contact":"0381415216","amountToCollectAriary":45000,"mobileMoneyPaid":true,
+                           "weightKg":2.5,"desiredDeliveryTime":"14:00","desiredDeliveryEndTime":"17:00",
+                           "deliveryTimePreference":"CUSTOM","collectDeliveryFeeFromSeller":true}}
+                        """.formatted(SERVICE_DATE.plusDays(4), ACTUAL_COURIER_ID);
+        mockMvc.perform(post("/api/admin/delivery-days/{date}/packages/{id}/carry-forward", SERVICE_DATE, source)
+                        .with(admin()).contentType(MediaType.APPLICATION_JSON)
+                        .content(input.replace("\"17:00\"", "\"14:00\"")))
+                .andExpect(status().isUnprocessableEntity());
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM delivery_package WHERE carried_forward_from_package_id = ?",
+                Integer.class, source)).isZero();
+        MvcResult result = mockMvc.perform(post("/api/admin/delivery-days/{date}/packages/{id}/carry-forward",
+                        SERVICE_DATE, source).with(admin()).contentType(MediaType.APPLICATION_JSON).content(input))
+                .andExpect(status().isOk()).andReturn();
+        UUID successor = UUID.fromString(objectMapper.readTree(result.getResponse().getContentAsString())
+                .path("packageId").asText());
+        var copy = jdbcTemplate.queryForMap("SELECT * FROM delivery_package WHERE id = ?", successor);
+        assertThat(copy).containsEntry("recipient_name", "Destinataire corrigé")
+                .containsEntry("destination_label", "Portail bleu").containsEntry("contact", "0381415216")
+                .containsEntry("amount_to_collect_ariary", 45000L).containsEntry("held_by_courier_id", ACTUAL_COURIER_ID)
+                .containsEntry("delivery_time_preference", "CUSTOM").containsEntry("collect_delivery_fee_from_seller", true);
+        assertThat(copy.get("delivery_fee_ariary")).isEqualTo(sourceBefore.get("delivery_fee_ariary"));
+        assertThat(copy.get("final_delivery_fee_ariary")).isEqualTo(sourceBefore.get("final_delivery_fee_ariary"));
+        assertThat(jdbcTemplate.queryForMap("SELECT * FROM delivery_package WHERE id = ?", source)).isEqualTo(sourceBefore);
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM delivery_event WHERE delivery_package_id = ? AND event_type = 'CARRIED_PACKAGE_PREPARED'",
+                Integer.class, successor)).isEqualTo(1);
+    }
+
+    @Test
+    void suggestsFinalDistributorAfterExchangesAndRejectsMissingOrUnknownCustody() throws Exception {
+        UUID source = packageId(createRequest(CLIENT_ID, SERVICE_DATE, 1), 0);
+        installPlan(SERVICE_DATE, List.of(source));
+        jdbcTemplate.update("UPDATE dispatch_package_outcome SET collector_courier_id = ?, distributor_courier_id = ?, transferred = TRUE WHERE delivery_package_id = ?",
+                ACTUAL_COURIER_ID, PLANNED_COURIER_ID, source);
+        updateOutcome(source, "POSTPONED", null, 1);
+        closeClient(CLIENT_ID, 0);
+        mockMvc.perform(get("/api/admin/delivery-packages/postponed").with(admin()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].suggestedHolderCourierId").value(PLANNED_COURIER_ID.toString()));
+        for (String extra : List.of("", ",\"heldByCourierId\":\"" + UUID.randomUUID() + "\"")) {
+            mockMvc.perform(post("/api/admin/delivery-days/{date}/packages/{id}/carry-forward", SERVICE_DATE, source)
+                            .with(admin()).contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"targetDate\":\"" + SERVICE_DATE.plusDays(4) + "\",\"version\":2" + extra + "}"))
+                    .andExpect(status().isUnprocessableEntity());
+        }
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM delivery_package WHERE carried_forward_from_package_id = ?",
+                Integer.class, source)).isZero();
+    }
+
+    @Test
+    void exposesRequestedWindowsInTheDailyReportWithoutChangingTheirTimes() throws Exception {
+        UUID source = packageId(createRequest(CLIENT_ID, SERVICE_DATE, 1), 0);
+        jdbcTemplate.update("UPDATE delivery_package SET desired_delivery_time = '23:00:00', desired_delivery_end_time = '01:00:00', delivery_time_preference = 'CUSTOM' WHERE id = ?", source);
+        installPlan(SERVICE_DATE, List.of(source));
+        mockMvc.perform(get("/api/admin/delivery-days/{date}", SERVICE_DATE).with(admin()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.packages[0].desiredDeliveryTime").value("23:00:00"))
+                .andExpect(jsonPath("$.packages[0].desiredDeliveryEndTime").value("01:00:00"))
+                .andExpect(jsonPath("$.packages[0].deliveryTimePreference").value("CUSTOM"))
+                .andExpect(jsonPath("$.packages[0].desiredDeliveryEndsNextDay").value(true));
+    }
+
+    @Test
     void reschedulingPreservesTheAnnouncedManualTariffAndItsOriginalCalculation() throws Exception {
         JsonNode created = createRequest(CLIENT_ID, SERVICE_DATE, 1);
         UUID packageId = packageId(created, 0);

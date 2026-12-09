@@ -146,6 +146,18 @@ describe('AdminDailyOperationsPanel', () => {
     vi.unstubAllGlobals()
   })
 
+  it.each([
+    { desiredDeliveryTime: '09:15:00', desiredDeliveryEndTime: '11:45:00', deliveryTimePreference: 'CUSTOM' as const, expected: '09:15–11:45' },
+    { desiredDeliveryTime: '23:30:00', desiredDeliveryEndTime: '01:00:00', desiredDeliveryEndsNextDay: true, deliveryTimePreference: 'CUSTOM' as const, expected: '23:30–01:00 (lendemain)' },
+    { deliveryTimePreference: 'MORNING' as const, expected: 'Matin' },
+    { deliveryTimePreference: 'AFTERNOON' as const, expected: 'Soir' },
+    { expected: 'Non précisé' },
+  ])('affiche le créneau demandé $expected dans le compte rendu', async ({ expected, ...window }) => {
+    vi.stubGlobal('fetch', dayFetch(dayFixture({ ...packageFixture, ...window })))
+    render(<AdminDailyOperationsPanel accessToken="admin-token" date="2026-08-24" couriers={couriers} onDateChange={vi.fn()} onOpenDispatch={vi.fn()} onChanged={vi.fn()} />)
+    expect(await screen.findByText(`Créneau demandé : ${expected}`)).toBeInTheDocument()
+  })
+
   it.each(['NORMAL', 'EXPRESS'] as const)('corrige tous les détails %s après dispatch depuis la demande complète et conserve le tarif', async (requestKind) => {
     let operationDay = requestKind === 'EXPRESS'
       ? expressOnlyDayFixture({ ...packageFixture, requestKind }) : dayFixture({ ...packageFixture, requestKind })

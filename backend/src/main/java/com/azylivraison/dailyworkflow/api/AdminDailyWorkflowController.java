@@ -107,13 +107,13 @@ public class AdminDailyWorkflowController {
                 serviceDate,
                 packageId,
                 request.targetDate(),
-                new ConfirmedLocation(
+                pickup == null ? null : new ConfirmedLocation(
                         pickup.label().trim(),
                         pickup.query() == null || pickup.query().isBlank() ? null : pickup.query().trim(),
                         pickup.latitude(),
                         pickup.longitude()),
                 request.version(),
-                accountId(jwt));
+                accountId(jwt), request.packageDetails(), request.heldByCourierId());
         return CarryForwardResponse.from(ids);
     }
 

@@ -123,8 +123,12 @@ public class ManualDispatchService {
 
     private ManualDispatchDraft start(LocalDate date, Location hub, List<DraftCourier> couriers,
             UUID actor, String key, String hash, ManualDispatchDraft previous) {
-        plans.beginOperationDay(date, actor, Instant.now().minusSeconds(1800));
         List<DispatchSourcePackage> packages = source.findPending(date);
+        Set<UUID> selectedIds = couriers.stream().map(DraftCourier::courierId).collect(Collectors.toSet());
+        if (packages.stream().anyMatch(p -> p.heldByCourierId() != null && !selectedIds.contains(p.heldByCourierId()))) {
+            throw new DispatchInputException("Ajoutez aux livreurs actifs chaque livreur qui détient déjà un colis.");
+        }
+        plans.beginOperationDay(date, actor, Instant.now().minusSeconds(1800));
         if (packages.isEmpty()) throw new DispatchInputException("Aucun colis normal n'est en attente pour cette date.");
         List<Pickup> pickups = groupedPickups(packages);
         ManualDispatchDraft draft = new ManualDispatchDraft(UUID.randomUUID(), date, 0, "DRAFT", Step.COLLECTION,
@@ -291,6 +295,7 @@ public class ManualDispatchService {
     static List<Pickup> groupedPickups(List<DispatchSourcePackage> packages) {
         Map<String, List<DispatchSourcePackage>> groups = new LinkedHashMap<>();
         for (DispatchSourcePackage p : packages) {
+            if (p.heldByCourierId() != null) continue;
             coordinates(p.pickup());
             String key = Double.toString(p.pickup().latitude() + 0d) + ":" + Double.toString(p.pickup().longitude() + 0d);
             groups.computeIfAbsent(key, ignored -> new ArrayList<>()).add(p);
@@ -305,6 +310,11 @@ public class ManualDispatchService {
             throw new DispatchInputException("La répartition est incomplète.");
         }
         Set<UUID> couriers = draft.couriers().stream().map(DraftCourier::courierId).collect(Collectors.toSet());
+        for (DispatchSourcePackage p : draft.packages()) {
+            if (p.heldByCourierId() != null && !couriers.contains(p.heldByCourierId())) {
+                throw new DispatchInputException("Le livreur qui détient déjà un colis doit faire partie des livreurs actifs.");
+            }
+        }
         Set<String> pickups = draft.pickups().stream().map(Pickup::id).collect(Collectors.toSet());
         Set<UUID> packageIds = packageIds(draft);
         Set<String> seenPickups = new HashSet<>();
@@ -345,6 +355,9 @@ public class ManualDispatchService {
     static Map<UUID, UUID> collectors(ManualDispatchDraft draft) {
         Map<String, UUID> assigned = draft.collections().stream().collect(Collectors.toMap(Collection::pickupId, Collection::courierId));
         Map<UUID, UUID> result = new HashMap<>();
+        for (DispatchSourcePackage p : draft.packages()) {
+            if (p.heldByCourierId() != null) result.put(p.packageId(), p.heldByCourierId());
+        }
         for (Pickup p : draft.pickups()) for (UUID id : p.packageIds()) result.put(id, assigned.get(p.id()));
         return result;
     }
@@ -356,7 +369,8 @@ public class ManualDispatchService {
         for (DraftCourier courier : draft.couriers()) {
             List<Collection> collections = draft.collections().stream().filter(c -> c.courierId().equals(courier.courierId())).sorted(Comparator.comparingInt(Collection::order)).toList();
             List<Delivery> deliveries = draft.deliveries().stream().filter(d -> d.courierId().equals(courier.courierId())).sorted(Comparator.comparingInt(Delivery::order)).toList();
-            if (collections.isEmpty() && deliveries.isEmpty()) continue;
+            boolean holdsPackages = draft.packages().stream().anyMatch(p -> courier.courierId().equals(p.heldByCourierId()));
+            if (collections.isEmpty() && deliveries.isEmpty() && !holdsPackages) continue;
             int order = 0;
             stops.add(stop(courier.courierId(), order++, "START", null, null, courier.departure(), courier.departureAt().toInstant()));
             for (Collection c : collections) {

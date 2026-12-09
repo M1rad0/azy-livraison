@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react'
+import { useEffect, useId, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Banknote, BadgeDollarSign, Check, Clock3, LoaderCircle, MapPin, PackagePlus, Scale, TriangleAlert, X } from 'lucide-react'
 import { ClientApiError, quoteDeliveryPrice, type DeliveryPricingOptions, type DeliveryPricingQuote, type DeliveryRequestKind, type DeliveryTimePreference } from '../api/client'
@@ -82,6 +82,10 @@ export function ClientPackageDialog({
   geocodingClientAccountId,
   quotePrice,
   reportCorrection = false,
+  headerContent,
+  dialogTitle,
+  saveLabel = 'Enregistrer le colis',
+  pricingNotice,
   onSave,
   onClose,
 }: {
@@ -91,6 +95,10 @@ export function ClientPackageDialog({
   requestKind?: DeliveryRequestKind
   geocodingClientAccountId?: string
   reportCorrection?: boolean
+  headerContent?: ReactNode
+  dialogTitle?: string
+  saveLabel?: string
+  pricingNotice?: string
   quotePrice?: (
     destination: Parameters<typeof quoteDeliveryPrice>[0],
     signal: AbortSignal,
@@ -256,13 +264,14 @@ export function ClientPackageDialog({
             <span aria-hidden="true"><PackagePlus /></span>
             <div>
               <p className="eyebrow">Colis {packageNumber}</p>
-              <h2 id={titleId}>{initialValue.recipientName ? 'Modifier le colis' : 'Ajouter un colis'}</h2>
+              <h2 id={titleId}>{dialogTitle ?? (initialValue.recipientName ? 'Modifier le colis' : 'Ajouter un colis')}</h2>
             </div>
           </div>
           <button className="icon-button" type="button" aria-label="Fermer" disabled={saving} onClick={onClose}><X aria-hidden="true" /></button>
         </header>
 
         <fieldset className="client-package-dialog__body client-package-dialog__fields" disabled={saving}>
+          {headerContent}
           <div className="client-form-grid">
             <label className="client-field">
               <span>Nom du client destinataire</span>
@@ -327,7 +336,7 @@ export function ClientPackageDialog({
                 <div><strong>Calcul du tarif…</strong><small>La destination est comparée aux zones couvertes.</small></div>
               </div>
             )}
-            {reportCorrection && <p className="client-field-help">Le tarif enregistré est conservé. Pour l’ajuster, utilisez l’action Tarif du compte rendu.</p>}
+            {reportCorrection && <p className="client-field-help">{pricingNotice ?? 'Le tarif enregistré est conservé. Pour l’ajuster, utilisez l’action Tarif du compte rendu.'}</p>}
             {!reportCorrection && !quoteBusy && value.pricingQuote && (
               <div className="client-pricing-preview is-covered" role="status">
                 <BadgeDollarSign aria-hidden="true" />
@@ -441,7 +450,7 @@ export function ClientPackageDialog({
 
         <footer className="client-modal-footer">
           <Button variant="secondary" disabled={saving} onClick={onClose}>Annuler</Button>
-          <Button disabled={saving || (!reportCorrection && (quoteBusy || (confirmed(value.destination) && !value.pricingQuote)))} onClick={() => void save()}>{saving ? <LoaderCircle className="spin" aria-hidden="true" /> : <Check aria-hidden="true" />}{saving ? 'Enregistrement…' : 'Enregistrer le colis'}</Button>
+          <Button disabled={saving || (!reportCorrection && (quoteBusy || (confirmed(value.destination) && !value.pricingQuote)))} onClick={() => void save()}>{saving ? <LoaderCircle className="spin" aria-hidden="true" /> : <Check aria-hidden="true" />}{saving ? 'Enregistrement…' : saveLabel}</Button>
         </footer>
       </section>
     </div>,

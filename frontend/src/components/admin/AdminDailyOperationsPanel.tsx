@@ -44,6 +44,7 @@ import {
   type DailyReportFormat,
 } from '../../api/admin'
 import { ConfirmDialog } from '../ConfirmDialog'
+import { formatOneHourWindow } from '../../deliveryWindows'
 import { ExistingPackageActions, type EditablePackageContext } from '../ExistingPackageActions'
 import { AdminPackageOutcomeDialog, type PackageOutcomeInput } from './AdminPackageOutcomeDialog'
 import { AdminDeliveryFeeDialog, type DeliveryFeeInput } from './AdminDeliveryFeeDialog'
@@ -441,12 +442,16 @@ export function AdminDailyOperationsPanel({
             <div className="admin-day-package-list">
               {visiblePackages.map((deliveryPackage) => {
                 const clientClosed = clientClosureById.get(deliveryPackage.ownerAccountId)?.closed === true
+                const deliveryWindow = formatOneHourWindow(deliveryPackage.desiredDeliveryTime,
+                  deliveryPackage.desiredDeliveryEndTime, deliveryPackage.desiredDeliveryEndsNextDay,
+                  deliveryPackage.deliveryTimePreference)
                 return (
                 <article className={`admin-day-package${clientClosed ? ' is-client-closed' : ''}`} key={deliveryPackage.packageId}>
                   <div className="admin-day-package__identity"><span>{deliveryPackage.sequenceNumber}</span><div><small>{deliveryPackage.ownerDisplayName}{clientClosed ? ' · compte clôturé' : ''}</small><strong>{deliveryPackage.recipientName}</strong><em>{deliveryPackage.contact}</em></div></div>
                   <div>
                     <small>Livraison</small>
                     <strong><MapPin aria-hidden="true" />{locationLabel(deliveryPackage.destination)}</strong>
+                    <em>Créneau demandé : {deliveryWindow ?? 'Non précisé'}</em>
                     {deliveryPackage.finalOutcome === 'DELIVERED' || deliveryPackage.finalOutcome === 'RETURN_TO_SENDER' ? (
                       <>
                         <em>Réalisé par : {deliveryPackage.actualCourierName ?? 'Non renseigné — historique'}</em>

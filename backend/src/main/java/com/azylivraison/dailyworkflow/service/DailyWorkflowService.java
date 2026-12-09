@@ -21,6 +21,9 @@ import com.azylivraison.delivery.domain.ConfirmedLocation;
 import com.azylivraison.delivery.domain.DeliveryPackageOutcome;
 import com.azylivraison.delivery.domain.DeliveryPackageStatus;
 import com.azylivraison.delivery.domain.DeliveryRequestKind;
+import com.azylivraison.delivery.api.CreateDeliveryPackageRequest;
+import com.azylivraison.delivery.domain.DeliveryTimeWindow;
+import com.azylivraison.pricing.service.PricingConfigurationException;
 import com.azylivraison.delivery.repository.ExpressDeliveryRepository;
 import com.azylivraison.delivery.service.DailyCapacityExceededException;
 import com.azylivraison.delivery.service.DeliveryDateClosedException;
@@ -245,7 +248,9 @@ public class DailyWorkflowService {
             LocalDate requestedTargetDate,
             ConfirmedLocation newPickup,
             long expectedVersion,
-            UUID actorAccountId) {
+            UUID actorAccountId,
+            CreateDeliveryPackageRequest packageDetails,
+            UUID heldByCourierId) {
         repository.lockAdmissionGate();
         OperationDay sourceDay = repository.lockDay(serviceDate)
                 .orElseThrow(() -> new DailyWorkflowNotFoundException("Cette journée est introuvable."));
@@ -261,6 +266,21 @@ public class DailyWorkflowService {
         if (!clientClosures.isClientClosed(serviceDate, source.ownerAccountId())) {
             throw new DailyWorkflowConflictException(
                     "Clôturez d'abord ce client ou sa journée avant de reprogrammer ce colis.");
+        }
+        if (newPickup == null && heldByCourierId == null) {
+            throw new DailyWorkflowInputException("Confirmez un point de récupération ou indiquez le livreur qui détient le colis.");
+        }
+        if (heldByCourierId != null && repository.findCourierSnapshot(heldByCourierId).isEmpty()) {
+            throw new DailyWorkflowInputException("Le livreur qui détient le colis est introuvable.");
+        }
+        if (newPickup == null) newPickup = repository.pickupForRequest(source.deliveryRequestId());
+        if (packageDetails != null) {
+            try {
+                DeliveryTimeWindow.normalize(packageDetails.desiredDeliveryTime(),
+                        packageDetails.desiredDeliveryEndTime(), packageDetails.deliveryTimePreference());
+            } catch (PricingConfigurationException exception) {
+                throw new DailyWorkflowInputException(exception.getMessage());
+            }
         }
         LocalDate targetDate = requestedTargetDate == null ? serviceDate.plusDays(1) : requestedTargetDate;
         if (!targetDate.isAfter(serviceDate)
@@ -279,8 +299,11 @@ public class DailyWorkflowService {
             throw new DailyCapacityExceededException(
                     targetDate, settings.dailyPackageLimit(), current, 1, projected);
         }
-        return repository.insertCarryForward(
-                source, newPickup, targetDate, settings, current, actorAccountId, Instant.now());
+        Instant now = Instant.now();
+        CarryForwardIds created = repository.insertCarryForward(
+                source, newPickup, targetDate, settings, current, actorAccountId, now);
+        repository.customizeCarryForward(created, packageDetails, heldByCourierId, settings, actorAccountId, now);
+        return created;
     }
 
     @Transactional

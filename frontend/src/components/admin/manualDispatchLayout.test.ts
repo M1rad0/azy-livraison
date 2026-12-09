@@ -1,9 +1,25 @@
 import { describe, expect, it } from 'vitest'
 import { draftFixture } from './manualDispatch.fixtures'
-import { assignmentIds, assignPoint, changeManualStep, manualTransfers } from './manualDispatchLayout'
+import { assignmentIds, assignPoint, changeManualStep, manualTransfers, packageCollector } from './manualDispatchLayout'
 import { groupByGeography } from './manualDispatchGeography'
 
 describe('répartition manuelle', () => {
+  it('conserve les colis déjà détenus sans inventer une récupération et suit leur échange', () => {
+    const initial = draftFixture()
+    const draft = { ...initial,
+      packages: initial.packages.map((p) => p.packageId === 'p1' ? { ...p, heldByCourierId: 'c2' } : p),
+      pickups: initial.pickups.map((p) => ({ ...p, packageIds: p.packageIds.filter((id) => id !== 'p1') })),
+      collections: [{ pickupId: 'r1', courierId: 'c1', order: 0 }, { pickupId: 'r2', courierId: 'c2', order: 0 }],
+    }
+    let next = changeManualStep(draft, 'DELIVERY')
+    expect(packageCollector(next, 'p1')).toBe('c2')
+    expect(next.deliveries.find((d) => d.packageId === 'p1')?.courierId).toBe('c2')
+    expect(next.collections).toBe(draft.collections)
+    expect(manualTransfers(next)).toEqual([])
+    next = assignPoint(next, 'DELIVERY', 'p1', 'c1')
+    expect(manualTransfers(next)).toEqual([{ from: 'c2', to: 'c1', package: next.packages[0] }])
+    expect(changeManualStep(next, 'DELIVERY').deliveries).toEqual(next.deliveries)
+  })
   it('ne choisit aucun livreur et ne modifie jamais les positions', () => {
     const draft = draftFixture()
     const assigned = assignPoint(draft, 'COLLECTION', 'r1', 'c1')

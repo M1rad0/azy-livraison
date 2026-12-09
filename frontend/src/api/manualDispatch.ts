@@ -25,13 +25,15 @@ export interface ManualPackage {
   destination: ConfirmedLocation
   contact: string
   amountToCollectAriary: number
+  finalDeliveryFeeAriary?: number | null
+  heldByCourierId?: string | null
   mobileMoneyPaid: boolean
   collectDeliveryFeeFromSeller?: boolean
   effectiveWeightKg: number
   desiredDeliveryTime?: string
   desiredDeliveryEndTime?: string
   deliveryTimePreference?: DeliveryTimePreference
-  pricingSnapshot?: { deliveryFeeAriary?: number }
+  pricingSnapshot?: { deliveryFeeAriary?: number | null } | null
 }
 export interface ManualPickup { id: string; location: ConfirmedLocation; packageIds: string[] }
 export interface ManualCollection { pickupId: string; courierId: string; order: number }

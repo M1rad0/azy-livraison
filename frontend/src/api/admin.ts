@@ -488,6 +488,10 @@ export interface DailyOperationPackage {
   amountToCollectAriary: number
   mobileMoneyPaid: boolean
   collectDeliveryFeeFromSeller?: boolean
+  desiredDeliveryTime?: string | null
+  desiredDeliveryEndTime?: string | null
+  desiredDeliveryEndsNextDay?: boolean
+  deliveryTimePreference?: DeliveryTimePreference
   pricingZoneId?: string | null
   pricingZoneName?: string | null
   deliveryFeeAriary?: number | null
@@ -575,6 +579,13 @@ export interface CarryForwardResult {
 export interface PostponedPackage {
   serviceDate: string
   package: DailyOperationPackage
+  suggestedHolderCourierId?: string | null
+  suggestedHolderCourierName?: string | null
+}
+
+export interface CarryForwardOptions {
+  packageDetails?: CreateDeliveryPackageInput
+  heldByCourierId?: string
 }
 
 export interface DownloadedReport {
@@ -1292,22 +1303,24 @@ export function carryForwardDeliveryPackage(
   serviceDate: string,
   packageId: string,
   targetDate: string,
-  pickup: ConfirmedLocation,
+  pickup: ConfirmedLocation | undefined,
   version: number,
   accessToken: string,
+  options: CarryForwardOptions = {},
 ) {
   return adminRequest<CarryForwardResult>(
     `delivery-days/${encodeURIComponent(serviceDate)}/packages/${encodeURIComponent(packageId)}/carry-forward`,
     accessToken,
     jsonRequest('POST', {
       targetDate,
-      pickup: {
+      ...(pickup ? { pickup: {
         label: pickup.label?.trim() || pickup.query?.trim() || pickup.destinationQuery?.trim() || 'Point de retrait',
         query: pickup.query?.trim() || pickup.destinationQuery?.trim() || null,
         latitude: pickup.latitude,
         longitude: pickup.longitude,
-      },
+      } } : {}),
       version,
+      ...options,
     }),
   )
 }
