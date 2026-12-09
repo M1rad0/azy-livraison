@@ -19,35 +19,58 @@ function distance(a: ConfirmedLocation, b: ConfirmedLocation) {
   return Math.hypot(north, east)
 }
 
-/** A presentation aid only. No assignment, capacity or route optimization. */
+export type GeographicAxis = 'Centre' | 'Nord' | 'Est' | 'Sud' | 'Ouest'
+
+const AXES: GeographicAxis[] = ['Centre', 'Nord', 'Est', 'Sud', 'Ouest']
+
+/** Local reference for delivery axes, independent of the exchange or collection points. */
+export function geographicalCenter<T extends { location: ConfirmedLocation }>(items: T[]): ConfirmedLocation | undefined {
+  const valid = items.filter((item) => validPosition(item.location))
+    .sort((a, b) => a.location.latitude - b.location.latitude || a.location.longitude - b.location.longitude)
+  if (!valid.length) return undefined
+  return {
+    latitude: valid.reduce((total, item) => total + item.location.latitude, 0) / valid.length,
+    longitude: valid.reduce((total, item) => total + item.location.longitude, 0) / valid.length,
+  }
+}
+
+/** A soft geographic hint, never an assignment constraint. Diagonal ties belong to north/south. */
+export function geographicAxis(location: ConfirmedLocation, center: ConfirmedLocation): GeographicAxis | null {
+  if (!validPosition(location) || !validPosition(center)) return null
+  if (distance(location, center) < 700) return 'Centre'
+  const north = location.latitude - center.latitude
+  const east = (location.longitude - center.longitude) * Math.cos(center.latitude * Math.PI / 180)
+  return Math.abs(north) >= Math.abs(east) ? (north >= 0 ? 'Nord' : 'Sud') : (east >= 0 ? 'Est' : 'Ouest')
+}
+
+function stablePointOrder<T extends { id: string; location: ConfirmedLocation }>(a: T, b: T) {
+  const aValid = validPosition(a.location), bValid = validPosition(b.location)
+  if (aValid !== bValid) return aValid ? -1 : 1
+  return (aValid ? b.location.latitude - a.location.latitude || a.location.longitude - b.location.longitude : 0)
+    || a.id.localeCompare(b.id)
+}
+
+/** A presentation aid only: at most five axes, without assignment, capacity or route constraints. */
 export function groupByGeography<T extends { id: string; location: ConfirmedLocation }>(
   items: T[], center: ConfirmedLocation,
 ): { label: string; items: T[] }[] {
-  const clusters: T[][] = []
+  const axes = new Map<GeographicAxis, T[]>()
   const invalid: T[] = []
-  for (const item of [...items].sort((a, b) => b.location.latitude - a.location.latitude || a.id.localeCompare(b.id))) {
-    if (!validPosition(item.location)) { invalid.push(item); continue }
-    const group = clusters.find((members) => members.every((member) => distance(member.location, item.location) <= 1800))
-    if (group) group.push(item)
-    else clusters.push([item])
+  for (const item of [...items].sort(stablePointOrder)) {
+    const axis = geographicAxis(item.location, center)
+    if (axis === null) { invalid.push(item); continue }
+    const members = axes.get(axis)
+    if (members) members.push(item)
+    else axes.set(axis, [item])
   }
-  const labels = new Map<string, number>()
-  const result = clusters.map((members) => {
-    const average = { latitude: members.reduce((n, p) => n + p.location.latitude, 0) / members.length,
-      longitude: members.reduce((n, p) => n + p.location.longitude, 0) / members.length }
-    const north = average.latitude - center.latitude
-    const east = (average.longitude - center.longitude) * Math.cos(center.latitude * Math.PI / 180)
-    const sector = (Math.round(Math.atan2(east, north) / (Math.PI / 4)) + 8) % 8
-    const label = distance(average, center) < 700 ? 'Centre' : ['Nord', 'Nord-est', 'Est', 'Sud-est', 'Sud', 'Sud-ouest', 'Ouest', 'Nord-ouest'][sector]
-    labels.set(label, (labels.get(label) ?? 0) + 1)
-    return { label, items: members }
-  })
-  const counters = new Map<string, number>()
-  for (const group of result) {
-    const count = (counters.get(group.label) ?? 0) + 1
-    counters.set(group.label, count)
-    if ((labels.get(group.label) ?? 0) > 1) group.label += ` · ${count}`
-  }
+  const result = AXES.flatMap((axis) => axes.has(axis) ? [{ label: axis as string, items: axes.get(axis)! }] : [])
   if (invalid.length) result.push({ label: 'Localisation à vérifier', items: invalid })
   return result
+}
+
+/** Delivery destinations define their own reference, so moving a meeting point changes no axis. */
+export function deliveryAxes<T extends { id: string; location: ConfirmedLocation }>(items: T[]): { label: string; items: T[] }[] {
+  const center = geographicalCenter(items)
+  if (center) return groupByGeography(items, center)
+  return items.length ? [{ label: 'Localisation à vérifier', items: [...items].sort(stablePointOrder) }] : []
 }

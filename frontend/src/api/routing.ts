@@ -36,6 +36,7 @@ interface RoutingErrorResponse {
 export interface RoutingMatrixResponse {
   pointCount: number
   distancesMeters: (number | null)[][]
+  durationsSeconds?: (number | null)[][]
 }
 
 export async function calculateRoutingMatrix(
@@ -55,6 +56,11 @@ export async function calculateRoutingMatrix(
     || payload.distancesMeters.length !== points.length || payload.distancesMeters.some((row) => !Array.isArray(row)
       || row.length !== points.length || row.some((distance) => distance !== null && (!Number.isFinite(distance) || distance < 0)))) {
     throw new Error('Les distances routières reçues sont incomplètes. Vous pouvez continuer manuellement.')
+  }
+  if (payload.durationsSeconds !== undefined && (!Array.isArray(payload.durationsSeconds)
+    || payload.durationsSeconds.length !== points.length || payload.durationsSeconds.some((row) => !Array.isArray(row)
+      || row.length !== points.length || row.some((duration) => duration !== null && (!Number.isFinite(duration) || duration < 0))))) {
+    throw new Error('Les durées routières reçues sont incomplètes. Vous pouvez continuer manuellement.')
   }
   return payload
 }
