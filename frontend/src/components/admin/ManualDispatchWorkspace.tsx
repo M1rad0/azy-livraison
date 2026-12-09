@@ -203,7 +203,7 @@ export function ManualDispatchWorkspace({ accessToken, draft, onDraftChange, onF
         {lane && <span className="manual-order">{index + 1}</span>}
         <span><strong>{title}</strong>{!pickup && <small>{place.title}</small>}{place.address && <small>{place.address}</small>}
           <small>{pickup ? `${packages.length} colis · ${clients.join(', ')}` : pkg!.serviceClientName}</small>
-          {collector && <small>Récupération : {collector.name}</small>}</span><GripVertical aria-hidden="true" />
+          {collector && <small>{pkg?.heldByCourierId ? 'Déjà chez' : 'Récupération :'} {collector.name}</small>}</span><GripVertical aria-hidden="true" />
       </button>
       {showDetails && <div className="manual-card__details">{packages.map((p) => <div key={p.packageId}>
         <strong>{p.recipientName}</strong><span>{locationLabel(p.destination)}</span>
@@ -249,11 +249,12 @@ export function ManualDispatchWorkspace({ accessToken, draft, onDraftChange, onF
           }} />
       </div>)}</fieldset>
     </details>
-    {working.step === 'DELIVERY' && <details className="manual-inventory" open><summary>Colis récupérés par livreur</summary>
+    {(working.step === 'DELIVERY' || (working.step === 'COLLECTION' && working.packages.some((p) => p.heldByCourierId))) && <details className="manual-inventory" open><summary>{working.step === 'COLLECTION' ? 'Colis déjà chez les livreurs · aucune récupération à refaire' : working.packages.some((p) => p.heldByCourierId) ? 'Colis disponibles par livreur' : 'Colis récupérés par livreur'}</summary>
       <div>{working.couriers.map((courier) => {
-        const items = working.packages.filter((p) => packageCollector(working, p.packageId) === courier.courierId)
+        const items = working.packages.filter((p) => packageCollector(working, p.packageId) === courier.courierId
+          && (working.step !== 'COLLECTION' || p.heldByCourierId))
         return <section key={courier.courierId}><h3>{courier.name} <small>{items.length} colis</small></h3>
-          {items.length ? <ul>{items.map((p) => <li key={p.packageId}><strong>{p.recipientName}</strong><span>{locationLabel(p.destination)}</span><small>{p.serviceClientName}</small></li>)}</ul> : <p className="admin-muted">Aucun colis récupéré</p>}</section>
+          {items.length ? <ul>{items.map((p) => <li key={p.packageId}><strong>{p.recipientName}</strong><span>{locationLabel(p.destination)}</span><small>{p.serviceClientName}{p.heldByCourierId ? ' · déjà en possession' : ''}</small></li>)}</ul> : <p className="admin-muted">Aucun colis disponible</p>}</section>
       })}</div>
     </details>}
     {working.step === 'REVIEW' ? <ManualDispatchReview draft={working} /> : <fieldset disabled={!editable} className="manual-board">

@@ -184,6 +184,9 @@ public class CreateDispatchService {
         List<SelectedCourierSnapshot> couriers = selectedCouriers(command.serviceDate(), command.courierIds());
         List<DispatchSourcePackage> packages = dispatchSourceRepository.findPending(
                 command.serviceDate(), command.packageIds());
+        if (packages.stream().anyMatch(p -> p.heldByCourierId() != null)) {
+            throw new DispatchInputException("Préparez ce dispatch dans l'éditeur manuel pour conserver les colis déjà détenus par les livreurs.");
+        }
         if (packages.isEmpty()) {
             throw new DispatchInputException("Aucun colis en attente n'est disponible pour cette date.");
         }

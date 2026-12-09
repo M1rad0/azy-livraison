@@ -22,6 +22,8 @@ import com.azylivraison.delivery.domain.DeliveryPackageStatus;
 import com.azylivraison.delivery.domain.DeliveryRequestKind;
 import com.azylivraison.delivery.domain.PackageWeightSource;
 import com.azylivraison.delivery.domain.DeliveryTimePreference;
+import com.azylivraison.delivery.domain.DeliveryTimeWindow;
+import com.azylivraison.delivery.api.CreateDeliveryPackageRequest;
 import com.azylivraison.pricing.domain.PricingDistanceMode;
 
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -77,6 +79,9 @@ public class DailyWorkflowRepository {
                        p.destination_label, p.destination_query,
                        p.destination_latitude, p.destination_longitude,
                        p.contact, p.amount_to_collect_ariary, p.mobile_money_paid,
+                       p.desired_delivery_time, p.desired_delivery_end_time, p.delivery_time_preference,
+                       COALESCE(p.actual_delivery_courier_id, outcome.distributor_courier_id,
+                                express_courier.courier_id, p.held_by_courier_id) AS suggested_holder_courier_id,
                        p.pricing_zone_id, p.pricing_zone_name, p.delivery_fee_ariary,
                        p.distance_from_center_meters, p.pricing_distance_mode,
                        COALESCE(p.final_delivery_fee_ariary, p.delivery_fee_ariary) AS final_delivery_fee_ariary,
@@ -177,10 +182,73 @@ public class DailyWorkflowRepository {
                 ORDER BY listing_day.service_date, p.priority_at, dr.created_at, p.sequence_number, p.id
                 """, (resultSet, rowNumber) -> new PostponedPackage(
                         resultSet.getObject("source_service_date", LocalDate.class),
-                        mapDailyPackage(resultSet, rowNumber)))
+                        mapDailyPackage(resultSet, rowNumber),
+                        resultSet.getObject("suggested_holder_courier_id", UUID.class), null))
                 .stream()
                 .filter(item -> normalizedQuery == null || matchesPostponedQuery(item.deliveryPackage(), normalizedQuery))
+                .map(this::withSuggestedHolder)
                 .toList();
+    }
+
+    private PostponedPackage withSuggestedHolder(PostponedPackage item) {
+        UUID holder = item.deliveryPackage().actualCourierId();
+        if (holder == null) {
+            // POSTPONED clears the outcome's actual courier. Retain the last real handler
+            // from the immutable audit trail before falling back to the final dispatch.
+            List<String> events = jdbcTemplate.queryForList("""
+                    SELECT payload_json FROM delivery_event
+                    WHERE delivery_package_id = ? AND event_type = 'PACKAGE_OUTCOME_RECORDED'
+                      AND payload_json LIKE '%"actualCourierId":"%'
+                    ORDER BY created_at DESC
+                    """, String.class, item.deliveryPackage().packageId());
+            if (!events.isEmpty()) {
+                var matcher = java.util.regex.Pattern.compile("\\\"actualCourierId\\\":\\\"([0-9a-fA-F-]{36})\\\"")
+                        .matcher(events.getFirst());
+                if (matcher.find()) holder = UUID.fromString(matcher.group(1));
+            }
+        }
+        if (holder == null) holder = item.suggestedHolderCourierId();
+        String name = holder == null ? null : findCourierSnapshot(holder).map(CourierSnapshot::name).orElse(null);
+        return new PostponedPackage(item.serviceDate(), item.deliveryPackage(), holder, name);
+    }
+
+    public ConfirmedLocation pickupForRequest(UUID requestId) {
+        return jdbcTemplate.queryForObject("""
+                SELECT pickup_label, pickup_query, pickup_latitude, pickup_longitude
+                FROM delivery_request WHERE id = ?
+                """, (rs, row) -> location(rs, "pickup"), requestId);
+    }
+
+    public void customizeCarryForward(CarryForwardIds created, CreateDeliveryPackageRequest details,
+            UUID holder, SettingsSnapshot settings, UUID actor, Instant now) {
+        jdbcTemplate.update("UPDATE delivery_package SET held_by_courier_id = ? WHERE id = ?", holder, created.packageId());
+        if (details != null) {
+            DeliveryTimeWindow window = DeliveryTimeWindow.normalize(details.desiredDeliveryTime(),
+                    details.desiredDeliveryEndTime(), details.deliveryTimePreference());
+            jdbcTemplate.update("""
+                    UPDATE delivery_package SET recipient_name = ?, faritra = ?,
+                        destination_label = ?, destination_query = ?, destination_latitude = ?, destination_longitude = ?,
+                        contact = ?, amount_to_collect_ariary = ?, mobile_money_paid = ?,
+                        desired_delivery_time = ?, desired_delivery_end_time = ?, delivery_time_preference = ?,
+                        effective_weight_kg = ?, weight_source = ?, collect_delivery_fee_from_seller = ?
+                    WHERE id = ?
+                    """, details.recipientName().trim(), details.faritra(), details.destination().label().trim(),
+                    details.destination().query() == null ? null : details.destination().query().trim(),
+                    details.destination().latitude(), details.destination().longitude(), details.contact().trim(),
+                    details.amountToCollectAriary(), details.mobileMoneyPaid(), window.start(), window.end(), window.preference().name(),
+                    details.weightKg() == null ? settings.defaultPackageWeightKg() : details.weightKg(),
+                    details.weightKg() == null ? PackageWeightSource.DEFAULT_SETTING.name() : PackageWeightSource.PROVIDED.name(),
+                    details.collectDeliveryFeeFromSeller(), created.packageId());
+        }
+        if (details != null || holder != null) {
+            jdbcTemplate.update("""
+                    INSERT INTO delivery_event (id, delivery_request_id, delivery_package_id, event_type,
+                        from_status, to_status, actor_account_id, payload_json, created_at)
+                    VALUES (?, ?, ?, 'CARRIED_PACKAGE_PREPARED', 'PENDING', 'PENDING', ?, ?, ?)
+                    """, UUID.randomUUID(), created.requestId(), created.packageId(), actor,
+                    "{\"detailsModified\":" + (details != null) + ",\"heldByCourierId\":"
+                            + jsonString(holder == null ? null : holder.toString()) + "}", timestamp(now));
+        }
     }
 
     private boolean matchesPostponedQuery(DailyPackageRecord item, String query) {
@@ -709,7 +777,10 @@ public class DailyWorkflowRepository {
                 resultSet.getString("actual_delivery_vehicle_type"),
                 instant(resultSet, "estimated_delivery_at"),
                 instant(resultSet, "priority_at"),
-                resultSet.getLong("version"));
+                resultSet.getLong("version"),
+                resultSet.getObject("desired_delivery_time", LocalTime.class),
+                resultSet.getObject("desired_delivery_end_time", LocalTime.class),
+                DeliveryTimePreference.valueOf(resultSet.getString("delivery_time_preference")));
     }
 
     private PackageForUpdate mapPackageForUpdate(ResultSet resultSet) throws SQLException {
@@ -813,7 +884,8 @@ public class DailyWorkflowRepository {
     public record CarryForwardIds(UUID requestId, UUID packageId, LocalDate requestedDate) {
     }
 
-    public record PostponedPackage(LocalDate serviceDate, DailyPackageRecord deliveryPackage) {
+    public record PostponedPackage(LocalDate serviceDate, DailyPackageRecord deliveryPackage,
+            UUID suggestedHolderCourierId, String suggestedHolderCourierName) {
     }
 
     public record CourierSnapshot(UUID courierId, String name, String contact, String vehicleType) {

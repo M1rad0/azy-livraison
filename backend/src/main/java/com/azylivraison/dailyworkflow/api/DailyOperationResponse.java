@@ -2,6 +2,7 @@ package com.azylivraison.dailyworkflow.api;
 
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -16,6 +17,7 @@ import com.azylivraison.delivery.api.LocationResponse;
 import com.azylivraison.delivery.domain.DeliveryPackageOutcome;
 import com.azylivraison.delivery.domain.DeliveryPackageStatus;
 import com.azylivraison.delivery.domain.DeliveryRequestKind;
+import com.azylivraison.delivery.domain.DeliveryTimePreference;
 import com.azylivraison.pricing.domain.PricingDistanceMode;
 
 public record DailyOperationResponse(
@@ -166,7 +168,11 @@ public record DailyOperationResponse(
             long recoveredAriary,
             long chargedDeliveryFeeAriary,
             long amountToRemitAriary,
-            long version) {
+            long version,
+            LocalTime desiredDeliveryTime,
+            LocalTime desiredDeliveryEndTime,
+            DeliveryTimePreference deliveryTimePreference,
+            boolean desiredDeliveryEndsNextDay) {
 
         static DailyPackageResponse from(DailyPackageRecord deliveryPackage) {
             return new DailyPackageResponse(
@@ -197,7 +203,11 @@ public record DailyOperationResponse(
                     deliveryPackage.actualCourierContact(), deliveryPackage.actualCourierVehicleType(),
                     deliveryPackage.estimatedDeliveryAt(), deliveryPackage.finalState(),
                     deliveryPackage.recoveredAriary(), deliveryPackage.chargedDeliveryFeeAriary(),
-                    deliveryPackage.amountToRemitAriary(), deliveryPackage.version());
+                    deliveryPackage.amountToRemitAriary(), deliveryPackage.version(),
+                    deliveryPackage.desiredDeliveryTime(), deliveryPackage.desiredDeliveryEndTime(),
+                    deliveryPackage.deliveryTimePreference(),
+                    deliveryPackage.desiredDeliveryTime() != null && deliveryPackage.desiredDeliveryEndTime() != null
+                            && !deliveryPackage.desiredDeliveryEndTime().isAfter(deliveryPackage.desiredDeliveryTime()));
         }
     }
 }

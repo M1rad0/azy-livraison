@@ -32,6 +32,7 @@ public class DispatchSourceRepository {
                    p.destination_latitude, p.destination_longitude,
                    p.contact, p.amount_to_collect_ariary, p.mobile_money_paid, p.collect_delivery_fee_from_seller,
                    p.pricing_zone_id, p.pricing_zone_name, p.delivery_fee_ariary,
+                   p.final_delivery_fee_ariary, p.held_by_courier_id,
                    p.distance_from_center_meters, p.pricing_distance_mode,
                    p.pricing_zone_max_distance_meters,
                    p.pricing_policy_version, p.pricing_policy_id,
@@ -204,7 +205,9 @@ public class DispatchSourceRepository {
                 resultSet.getObject("desired_delivery_time", java.time.LocalTime.class),
                 resultSet.getObject("desired_delivery_end_time", java.time.LocalTime.class),
                 com.azylivraison.delivery.domain.DeliveryTimePreference.valueOf(resultSet.getString("delivery_time_preference")),
-                resultSet.getBoolean("collect_delivery_fee_from_seller"));
+                resultSet.getBoolean("collect_delivery_fee_from_seller"),
+                nullableLong(resultSet, "final_delivery_fee_ariary"),
+                resultSet.getObject("held_by_courier_id", UUID.class));
     }
 
     private Long nullableLong(ResultSet resultSet, String column) throws SQLException {

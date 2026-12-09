@@ -154,6 +154,14 @@ public class DeliveryRequestRepository {
                 """, timestamp(now), requestId, editedPackageId);
     }
 
+    public void copyParcelCustody(UUID sourcePackageId, UUID targetPackageId) {
+        jdbcTemplate.update("""
+                UPDATE delivery_package SET held_by_courier_id = (
+                    SELECT source.held_by_courier_id FROM delivery_package source WHERE source.id = ?
+                ) WHERE id = ?
+                """, sourcePackageId, targetPackageId);
+    }
+
     public void retireRescheduledPackage(StoredDeliveryPackage source, UUID targetRequestId,
             UUID targetPackageId, LocalDate date, UUID actorId, Instant now) {
         jdbcTemplate.update("""

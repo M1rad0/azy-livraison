@@ -37,10 +37,17 @@ export function changeManualStep(draft: ManualDispatchDraft, step: ManualDispatc
       if (!next.deliveries.some((d) => d.packageId === id)) next = assignPoint(next, 'DELIVERY', id, collector)
     }
   }
+  for (const item of draft.packages) {
+    if (item.heldByCourierId && !next.deliveries.some((d) => d.packageId === item.packageId)) {
+      next = assignPoint(next, 'DELIVERY', item.packageId, item.heldByCourierId)
+    }
+  }
   return next
 }
 
 export function packageCollector(draft: ManualDispatchDraft, packageId: string) {
+  const holder = draft.packages.find((p) => p.packageId === packageId)?.heldByCourierId
+  if (holder) return holder
   const pickup = draft.pickups.find((p) => p.packageIds.includes(packageId))
   return draft.collections.find((c) => c.pickupId === pickup?.id)?.courierId
 }
@@ -49,6 +56,8 @@ export function manualTransfers(draft: ManualDispatchDraft) {
   return draft.packages.flatMap((p) => {
     const from = packageCollector(draft, p.packageId)
     const to = draft.deliveries.find((d) => d.packageId === p.packageId)?.courierId
-    return from && to && from !== to ? [{ from, to, package: p }] : []
+    return from && to && from !== to
+      && draft.couriers.some((c) => c.courierId === from)
+      && draft.couriers.some((c) => c.courierId === to) ? [{ from, to, package: p }] : []
   })
 }

@@ -84,6 +84,8 @@ Un bouton secondaire **Répartition automatique** peut proposer les affectations
 
 Les colis sont initialement proposés à la livraison chez leur collecteur ; l'administrateur peut ensuite les déplacer individuellement et ordonner chaque tournée. Les différences collecteur/livreur produisent une liste d'échanges, sans inventer leur lieu, leur heure ou un trajet par le siège. Les poids et créneaux restent informatifs et ne bloquent pas les affectations. Aucune heure d'arrivée ou distance non calculée n'est présentée comme une estimation réelle.
 
+Dans le briefing textuel français ou gasy, chaque colis de la **liste finale des livraisons** indique le coût du colis, les frais et le total livraison incluse. Le total enregistré inclut déjà les frais : le coût est sa différence avec le tarif final, sans double addition. Un ancien instantané sans frais connus affiche ces montants comme indisponibles plutôt que de les inventer. Les récupérations et échanges restent concis, sans cette ventilation financière.
+
 Un seul brouillon ou plan actif est autorisé par date. Le brouillon est enregistré dans PostgreSQL, avec sauvegarde automatique, version et snapshots des entrées. Sa création ferme les admissions normales et les annulations de colis de cette date ; les expresses restent indépendantes. L'abandon du brouillon rouvre les admissions. La validation exige un collecteur pour chaque retrait et un livreur pour chaque colis, sans doublon. Elle est atomique et idempotente et alimente les tables existantes pour les comptes rendus et rapports. Un plan manuel validé peut être rouvert dans l'éditeur tant qu'aucun résultat de livraison n'est renseigné ; l'ancienne version reste historisée.
 
 L'onglet **Briefing**, situé après Dispatch, reprend la répartition validée de la date choisie, dans l'ordre **Récupérations → Échanges → Colis à livrer**. La vue d'ensemble regroupe les missions par livreur, sans bouton de génération de texte. La vue **Par livreur** garde la recherche et permet aussi de parcourir les livreurs par ordre alphabétique avec deux flèches, désactivées aux extrémités ; elle conserve les ordres de passage enregistrés. L'aperçu de vérification avant validation réutilise la même présentation, sans génération de message.
@@ -99,9 +101,13 @@ L'action **Modifier le colis** du compte rendu permet à l'administrateur de cor
 Après le dispatch, l'administrateur attribue à chaque colis une issue finale :
 
 - `DELIVERED` : livré ; le montant réellement récupéré vaut par défaut le montant prévu mais reste modifiable ;
-- `CANCELLED` : annulé avant dispatch, sans frais de livraison ;
+- `CANCELLED` : annulation déclarée dans le compte rendu, sans frais ni encaissement ; l'état reste corrigeable avec **Modifier** tant que le client et la journée ne sont pas clôturés. L'annulation avant traitement reste distincte et ne réapparaît pas dans le compte rendu ;
 - `POSTPONED` : reporté, sans frais sur la journée d'origine ; après clôture du compte client ou de la journée, il reste dans l'onglet **Reportés** jusqu'à sa reprogrammation manuelle à une date choisie, avec un nouveau retrait ;
 - `RETURN_TO_SENDER` : livraison non aboutie à retourner à l'expéditeur, avec frais de livraison et suivi séparé du retour physique.
+
+Le compte rendu affiche aussi le créneau demandé (début/fin, Matin ou Soir), distinct d'un éventuel horaire de passage prévu.
+
+Dans **Reportés**, l'action **Modifier et reprogrammer** reprend le formulaire complet du colis avant de créer sa nouvelle livraison normale. Le compte rendu d'origine, le tarif enregistré et la priorité restent conservés ; la date cible reste soumise à la capacité et aux verrous habituels. Le report simple reste disponible. L'option **Le colis est déjà avec nous** permet de confirmer son livreur détenteur : le dernier intervenant connu est proposé, en privilégiant le livreur réel puis l'affectation finale après échanges. Aucun nouveau retrait vendeur n'est créé pour ce colis. Le détenteur doit être présent dans les livreurs du nouveau dispatch ; s'il confie le colis à un autre livreur, la passation apparaît dans les échanges et les briefings.
 
 Le livreur prévu par l'optimiseur et le livreur réellement intervenu sont deux données distinctes. Lors du compte rendu, l'affectation prévue est proposée par défaut mais l'administrateur peut choisir n'importe quel profil livreur, même inactif ou absent du dispatch. Ce choix est obligatoire pour `DELIVERED` et `RETURN_TO_SENDER`, les deux issues facturées, puis son identité est conservée sous forme de snapshot pour les futurs calculs de rémunération. Les anciens comptes rendus ne sont pas attribués automatiquement : sans preuve d'exécution, ils restent explicitement non renseignés.
 

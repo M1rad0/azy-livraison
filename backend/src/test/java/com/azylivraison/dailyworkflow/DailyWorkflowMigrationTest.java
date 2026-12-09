@@ -78,6 +78,8 @@ class DailyWorkflowMigrationTest {
 
         assertThat(jdbc.queryForList("SELECT collect_delivery_fee_from_seller FROM delivery_package", Boolean.class))
                 .containsOnly(false);
+        assertThat(jdbc.queryForList("SELECT held_by_courier_id FROM delivery_package", UUID.class))
+                .containsOnlyNulls();
         assertThat(jdbc.queryForList("SELECT collect_delivery_fee_from_seller FROM dispatch_package_outcome", Boolean.class))
                 .containsOnly(false);
 

@@ -24,6 +24,19 @@ describe('répartition automatique facultative', () => {
     }))
   })
 
+  it('répartit un colis déjà détenu sans recréer de récupération vendeur', async () => {
+    const initial = draftFixture()
+    initial.couriers.forEach((c) => { c.departure = point(0) })
+    const draft = { ...initial, step: 'DELIVERY' as const, pickups: [], collections: [],
+      packages: [{ ...initial.packages[0], destination: point(1), heldByCourierId: 'c2' }],
+    }
+    const next = await automaticallyAssignPhase(draft, 'DELIVERY', 'token')
+    expect(next.deliveries).toEqual([{ packageId: 'p1', courierId: 'c2', order: 0 }])
+    expect(next.pickups).toEqual([])
+    expect(next.collections).toEqual([])
+    expect(manualTransfers(next)).toEqual([])
+  })
+
   it('répartit les récupérations selon les départs et les axes sans toucher aux colis', async () => {
     const draft = oppositeAxes(), original = structuredClone(draft)
     const next = await automaticallyAssignPhase(draft, 'COLLECTION', 'token')

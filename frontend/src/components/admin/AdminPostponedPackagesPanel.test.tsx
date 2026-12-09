@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { PostponedPackage } from '../../api/admin'
 import type { Location } from '../../api/csvImports'
@@ -22,6 +22,14 @@ const item: PostponedPackage = {
     technicalStatus: 'DISPATCHED', finalOutcome: 'POSTPONED', outcomeNote: 'Destinataire absent',
     finalState: true, recoveredAriary: 0, chargedDeliveryFeeAriary: 0, amountToRemitAriary: 0, version: 3,
   },
+}
+
+const courier = { id: 'courier-final', name: 'Jean', active: true, contact: '0340000000' }
+const detailedRequest = {
+  id: 'request-1', ownerAccountId: 'client-1', requestKind: 'NORMAL', requestedDate: '2099-02-01',
+  packages: [{ ...item.package, id: 'package-1', status: 'DISPATCHED', effectiveWeightKg: 2, weightSource: 'PROVIDED',
+    desiredDeliveryTime: '08:00:00', desiredDeliveryEndTime: '10:00:00', deliveryTimePreference: 'CUSTOM',
+  }],
 }
 
 function response(body: unknown, status = 200) {
@@ -102,5 +110,106 @@ describe('AdminPostponedPackagesPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Reprogrammer Rakoto' }))
     expect(screen.getByText('Cette livraison express rejoindra les livraisons normales à la date choisie. Son tarif sera conservé.')).toBeInTheDocument()
     expect(fetchMock.mock.calls.every(([, init]) => !init?.method)).toBe(true)
+  })
+
+  it('modifie tous les champs avant de créer la nouvelle livraison, sans modifier le colis d’origine', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(response([item]))
+      .mockResolvedValueOnce(response(detailedRequest))
+      .mockResolvedValueOnce(response({ requestedDate: '2099-02-18' }))
+      .mockResolvedValueOnce(response([]))
+    vi.stubGlobal('fetch', fetchMock)
+    const onChanged = vi.fn()
+    render(<AdminPostponedPackagesPanel accessToken="admin-token" onChanged={onChanged} />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Modifier et reprogrammer Rakoto' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Modifier et reprogrammer le colis' })
+    expect(within(dialog).getByLabelText('Nom du client destinataire')).toHaveValue('Rakoto')
+    expect(within(dialog).getByLabelText('Début du créneau')).toHaveValue('08:00')
+    expect(within(dialog).getByLabelText('Fin du créneau')).toHaveValue('10:00')
+    expect(within(dialog).getByText('Le tarif d’origine est conservé, même si vous modifiez les informations du colis.')).toBeInTheDocument()
+    fireEvent.change(within(dialog).getByLabelText('Date de livraison'), { target: { value: '2099-02-18' } })
+    fireEvent.change(within(dialog).getByLabelText('Nom du client destinataire'), { target: { value: 'Miora' } })
+    fireEvent.change(within(dialog).getByLabelText('Contact client'), { target: { value: '0341679343' } })
+    fireEvent.change(within(dialog).getByLabelText('Total à récupérer (Ar)'), { target: { value: '32000' } })
+    fireEvent.change(within(dialog).getByLabelText(/Poids \(kg\)/), { target: { value: '3.5' } })
+    fireEvent.change(within(dialog).getByLabelText('Début du créneau'), { target: { value: '14:00' } })
+    fireEvent.change(within(dialog).getByLabelText('Fin du créneau'), { target: { value: '16:00' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Chez le vendeur' }))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Reprogrammer le colis' }))
+
+    await waitFor(() => expect(onChanged).toHaveBeenCalledOnce())
+    const [url, init] = fetchMock.mock.calls.find(([, options]) => options?.method === 'POST')!
+    expect(url).toBe('/api/admin/delivery-days/2099-02-01/packages/package-1/carry-forward')
+    expect(JSON.parse(init.body)).toEqual(expect.objectContaining({ targetDate: '2099-02-18', version: 3,
+      packageDetails: expect.objectContaining({ recipientName: 'Miora', contact: '0341679343', amountToCollectAriary: 32000,
+        weightKg: 3.5, desiredDeliveryTime: '14:00', desiredDeliveryEndTime: '16:00', collectDeliveryFeeFromSeller: true,
+        destination: { label: 'Ampasampito', latitude: -18.89, longitude: 47.54 },
+      }),
+    }))
+    expect(fetchMock.mock.calls.some(([, options]) => options?.method === 'PUT')).toBe(false)
+    expect(fetchMock.mock.calls.some(([url]) => url.includes('pricing'))).toBe(false)
+  })
+
+  it('préremplit le dernier détenteur après échanges et n’envoie aucun retrait pour un colis déjà chez nous', async () => {
+    const heldItem = { ...item, suggestedHolderCourierId: 'courier-final', suggestedHolderCourierName: 'Jean' }
+    const fetchMock = vi.fn().mockResolvedValueOnce(response([heldItem]))
+      .mockResolvedValueOnce(response([courier]))
+      .mockResolvedValueOnce(response({ requestedDate: '2099-02-18' }))
+      .mockResolvedValueOnce(response([]))
+    vi.stubGlobal('fetch', fetchMock)
+    render(<AdminPostponedPackagesPanel accessToken="admin-token" onChanged={vi.fn()} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Reprogrammer Rakoto' }))
+    fireEvent.change(screen.getByLabelText('Date de livraison'), { target: { value: '2099-02-18' } })
+    fireEvent.click(screen.getByRole('checkbox', { name: /Le colis est déjà avec nous/ }))
+    expect(await screen.findByRole('combobox', { name: 'Livreur qui possède le colis' })).toHaveValue('Jean')
+    expect(screen.queryByLabelText('Libellé du retrait')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Reprogrammer le colis' }))
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('/carry-forward'), expect.objectContaining({
+      method: 'POST', body: JSON.stringify({ targetDate: '2099-02-18', version: 3, heldByCourierId: 'courier-final' }),
+    })))
+  })
+
+  it('demande un détenteur explicite si aucun dernier livreur n’est connu', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(response([item])).mockResolvedValueOnce(response([courier]))
+    vi.stubGlobal('fetch', fetchMock)
+    render(<AdminPostponedPackagesPanel accessToken="admin-token" onChanged={vi.fn()} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Reprogrammer Rakoto' }))
+    fireEvent.change(screen.getByLabelText('Date de livraison'), { target: { value: '2099-02-18' } })
+    fireEvent.click(screen.getByRole('checkbox', { name: /Le colis est déjà avec nous/ }))
+    expect(screen.getByRole('button', { name: 'Reprogrammer le colis' })).toBeDisabled()
+    const chooser = screen.getByRole('combobox', { name: 'Livreur qui possède le colis' })
+    fireEvent.focus(chooser)
+    fireEvent.change(chooser, { target: { value: 'Jean' } })
+    fireEvent.mouseDown(await screen.findByRole('option', { name: /Jean/ }))
+    expect(screen.getByRole('button', { name: 'Reprogrammer le colis' })).toBeEnabled()
+    fireEvent.click(screen.getByRole('checkbox', { name: /Le colis est déjà avec nous/ }))
+    expect(screen.getByLabelText('Libellé du retrait')).toHaveValue('Boutique')
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument()
+  })
+
+  it('garde le formulaire complet et ses modifications si la reprogrammation échoue', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(response([item])).mockResolvedValueOnce(response(detailedRequest))
+      .mockResolvedValueOnce(response({ message: 'La date choisie est déjà fermée.' }, 409))
+    vi.stubGlobal('fetch', fetchMock)
+    render(<AdminPostponedPackagesPanel accessToken="admin-token" onChanged={vi.fn()} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Modifier et reprogrammer Rakoto' }))
+    await screen.findByRole('dialog')
+    fireEvent.change(screen.getByLabelText('Date de livraison'), { target: { value: '2099-02-18' } })
+    fireEvent.change(screen.getByLabelText('Nom du client destinataire'), { target: { value: 'Miora' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Reprogrammer le colis' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('La date choisie est déjà fermée.')
+    expect(screen.getByLabelText('Nom du client destinataire')).toHaveValue('Miora')
+    expect(screen.getByLabelText('Date de livraison')).toHaveValue('2099-02-18')
+  })
+
+  it('ne crée pas de report lorsque le chargement des détails échoue', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(response([item]))
+      .mockResolvedValueOnce(response({ message: 'Les détails sont indisponibles.' }, 503))
+    vi.stubGlobal('fetch', fetchMock)
+    render(<AdminPostponedPackagesPanel accessToken="admin-token" onChanged={vi.fn()} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Modifier et reprogrammer Rakoto' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Les détails sont indisponibles.')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(fetchMock.mock.calls.every(([, options]) => !options?.method)).toBe(true)
   })
 })

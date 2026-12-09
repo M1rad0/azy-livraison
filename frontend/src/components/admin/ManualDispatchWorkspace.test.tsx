@@ -31,6 +31,21 @@ describe('espace de dispatch manuel', () => {
     expect(within(panel).getByRole('navigation', { name: 'Étapes du dispatch' })).toBeInTheDocument()
   })
 
+  it('montre le stock déjà détenu sans récupération et initialise la livraison chez le détenteur', () => {
+    const initial = draftFixture()
+    const draft = { ...initial, packages: [{ ...initial.packages[0], heldByCourierId: 'c2' }], pickups: [] }
+    const { container } = render(<ManualDispatchWorkspace accessToken="token" draft={draft} onDraftChange={vi.fn()} onFinalized={vi.fn()} onCancelled={vi.fn()} />)
+    expect(screen.getByText('Colis déjà chez les livreurs · aucune récupération à refaire')).toBeInTheDocument()
+    expect(screen.getByText('Boutique · déjà en possession')).toBeInTheDocument()
+    expect(container.querySelectorAll('.manual-pool .manual-card')).toHaveLength(0)
+    expect(screen.getByRole('button', { name: 'Répartir les colis' })).toBeEnabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Répartir les colis' }))
+    const lane = container.querySelectorAll('.manual-lane')[1] as HTMLElement
+    expect(within(lane).getByText('Déjà chez Jean')).toBeInTheDocument()
+    expect(within(lane).getByText('1 colis')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Vérifier le dispatch' })).toBeEnabled()
+  })
+
   it('bloque la suite avant affectation de toutes les récupérations', () => {
     render(<ManualDispatchWorkspace accessToken="token" draft={draftFixture()} onDraftChange={vi.fn()} onFinalized={vi.fn()} onCancelled={vi.fn()} />)
     expect(screen.getByRole('button', { name: 'Répartir les colis' })).toBeDisabled()

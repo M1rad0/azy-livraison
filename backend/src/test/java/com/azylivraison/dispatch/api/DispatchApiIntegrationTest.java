@@ -956,6 +956,106 @@ class DispatchApiIntegrationTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.packages[0].collectDeliveryFeeFromSeller").value(true));
     }
 
+    @Test
+    void heldParcelNeedsNoSellerPickupAndKeepsTheRealHolderForTransfers() throws Exception {
+        UUID receiver = UUID.randomUUID();
+        jdbcTemplate.update("""
+                INSERT INTO courier_profile (id, name, vehicle_type, default_departure_time,
+                    departure_location_label, departure_latitude, departure_longitude)
+                VALUES (?, 'Jean', 'MOTO', '08:00:00', 'Ankadivato', -18.91, 47.54)
+                """, receiver);
+        jdbcTemplate.update("UPDATE delivery_package SET held_by_courier_id = ?, delivery_fee_ariary = 6500, final_delivery_fee_ariary = 6500 WHERE id = ?", COURIER_ID, PACKAGE_ID);
+        ManualDispatchDraft draft = manualDraft("held-parcel-transfer", List.of(COURIER_ID, receiver));
+        assertTrue(draft.pickups().isEmpty());
+        assertEquals(COURIER_ID, draft.packages().getFirst().heldByCourierId());
+        assertEquals(6500L, draft.packages().getFirst().finalDeliveryFeeAriary());
+        ManualDispatchDraft saved = saveManual(draft, List.of(),
+                List.of(new ManualDispatchDraft.Delivery(PACKAGE_ID, receiver, 0)));
+        MvcResult result = mockMvc.perform(post("/api/admin/manual-dispatch-drafts/{id}/finalize", saved.id()).with(admin())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"expectedVersion\":1}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.packages[0].collectorCourierId").value(COURIER_ID.toString()))
+                .andExpect(jsonPath("$.packages[0].distributorCourierId").value(receiver.toString()))
+                .andExpect(jsonPath("$.packages[0].transferred").value(true)).andReturn();
+        UUID plan = UUID.fromString(objectMapper.readTree(result.getResponse().getContentAsString()).path("plan").path("id").asText());
+        assertEquals(0, jdbcTemplate.queryForObject("SELECT COUNT(*) FROM dispatch_stop WHERE dispatch_plan_id = ? AND stop_type = 'PICKUP'", Integer.class, plan));
+        assertEquals(1, jdbcTemplate.queryForObject("SELECT COUNT(*) FROM dispatch_stop WHERE dispatch_plan_id = ? AND courier_id = ? AND stop_type = 'START'", Integer.class, plan, COURIER_ID));
+        verifyNoInteractions(optimizationFacade);
+    }
+
+    @Test
+    void rejectsAssignmentsWhenTheExistingParcelHolderIsNotActiveInTheDispatch() throws Exception {
+        UUID absent = UUID.randomUUID();
+        jdbcTemplate.update("""
+                INSERT INTO courier_profile (id, name, vehicle_type, default_departure_time, departure_latitude, departure_longitude)
+                VALUES (?, 'Absent', 'MOTO', '08:00:00', -18.91, 47.54)
+                """, absent);
+        jdbcTemplate.update("UPDATE delivery_package SET held_by_courier_id = ? WHERE id = ?", absent, PACKAGE_ID);
+        mockMvc.perform(post("/api/admin/manual-dispatch-drafts").with(admin())
+                        .header("Idempotency-Key", "held-parcel-missing-holder").contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("serviceDate", "2026-08-24", "courierIds", List.of(COURIER_ID)))))
+                .andExpect(status().isUnprocessableEntity());
+        assertEquals(0, jdbcTemplate.queryForObject("SELECT COUNT(*) FROM manual_dispatch_draft", Integer.class));
+        assertEquals(0, jdbcTemplate.queryForObject("SELECT COUNT(*) FROM delivery_operation_day WHERE service_date = '2026-08-24'", Integer.class));
+    }
+
+    @Test
+    void resumesPreUpgradeDraftsWithoutMaskingOtherChangedBusinessInputs() throws Exception {
+        ManualDispatchDraft draft = manualDraft("legacy-additive-fields", List.of(COURIER_ID));
+        ManualDispatchDraft saved = saveManual(draft,
+                List.of(new ManualDispatchDraft.Collection(draft.pickups().getFirst().id(), COURIER_ID, 0)),
+                List.of(new ManualDispatchDraft.Delivery(PACKAGE_ID, COURIER_ID, 0)));
+        String legacyJson = jdbcTemplate.queryForObject("SELECT snapshot_json FROM manual_dispatch_draft WHERE id = ?", String.class, saved.id())
+                .replaceAll(",\\\"finalDeliveryFeeAriary\\\":(?:null|[0-9]+)", "")
+                .replaceAll(",\\\"heldByCourierId\\\":(?:null|\\\"[0-9a-fA-F-]+\\\")", "");
+        jdbcTemplate.update("UPDATE manual_dispatch_draft SET snapshot_json = ? WHERE id = ?", legacyJson, saved.id());
+        // Changed legacy business fields still prevent finalization.
+        jdbcTemplate.update("UPDATE delivery_package SET amount_to_collect_ariary = amount_to_collect_ariary + 1 WHERE id = ?", PACKAGE_ID);
+        mockMvc.perform(post("/api/admin/manual-dispatch-drafts/{id}/finalize", saved.id()).with(admin())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"expectedVersion\":1}"))
+                .andExpect(status().isConflict());
+        jdbcTemplate.update("UPDATE delivery_package SET amount_to_collect_ariary = amount_to_collect_ariary - 1 WHERE id = ?", PACKAGE_ID);
+        ManualDispatchDraft reloaded = manualDispatchService.get(saved.id());
+        ManualDispatchDraft resaved = saveManual(reloaded, reloaded.collections(), reloaded.deliveries());
+        mockMvc.perform(post("/api/admin/manual-dispatch-drafts/{id}/finalize", resaved.id()).with(admin())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"expectedVersion\":2}"))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void newDraftWithAnExplicitNullFeeStillDetectsSubsequentFeeChanges() throws Exception {
+        jdbcTemplate.update("UPDATE delivery_package SET final_delivery_fee_ariary = NULL WHERE id = ?", PACKAGE_ID);
+        ManualDispatchDraft draft = manualDraft("new-null-additive-fee", List.of(COURIER_ID));
+        ManualDispatchDraft saved = saveManual(draft,
+                List.of(new ManualDispatchDraft.Collection(draft.pickups().getFirst().id(), COURIER_ID, 0)),
+                List.of(new ManualDispatchDraft.Delivery(PACKAGE_ID, COURIER_ID, 0)));
+        var json = objectMapper.readTree(jdbcTemplate.queryForObject("SELECT snapshot_json FROM manual_dispatch_draft WHERE id = ?", String.class, saved.id()));
+        assertTrue(json.path("packages").get(0).has("finalDeliveryFeeAriary"));
+        jdbcTemplate.update("UPDATE delivery_package SET final_delivery_fee_ariary = delivery_fee_ariary WHERE id = ?", PACKAGE_ID);
+        mockMvc.perform(post("/api/admin/manual-dispatch-drafts/{id}/finalize", saved.id()).with(admin())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"expectedVersion\":1}"))
+                .andExpect(status().isConflict());
+    }
+
+    @Test
+    void changingTheDateBeforeDispatchPreservesTheParcelsExistingCustody() throws Exception {
+        jdbcTemplate.update("UPDATE delivery_package SET held_by_courier_id = ? WHERE id = ?", COURIER_ID, PACKAGE_ID);
+        MvcResult rescheduled = mockMvc.perform(post("/api/admin/delivery-packages/{id}/reschedule", PACKAGE_ID)
+                        .with(admin()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"expectedVersion\":0,\"requestedDate\":\"2099-08-27\"}"))
+                .andExpect(status().isOk()).andReturn();
+        UUID successor = UUID.fromString(objectMapper.readTree(rescheduled.getResponse().getContentAsString()).path("packages").get(0).path("id").asText());
+        assertEquals(COURIER_ID, jdbcTemplate.queryForObject("SELECT held_by_courier_id FROM delivery_package WHERE id = ?", UUID.class, successor));
+        assertEquals(PACKAGE_ID, jdbcTemplate.queryForObject("SELECT carried_forward_from_package_id FROM delivery_package WHERE id = ?", UUID.class, successor));
+        MvcResult prepared = mockMvc.perform(post("/api/admin/manual-dispatch-drafts").with(admin())
+                        .header("Idempotency-Key", "custody-preserved-after-date-change").contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("serviceDate", "2099-08-27", "courierIds", List.of(COURIER_ID)))))
+                .andExpect(status().isOk()).andReturn();
+        ManualDispatchDraft draft = objectMapper.readValue(prepared.getResponse().getContentAsString(), ManualDispatchDraft.class);
+        assertTrue(draft.pickups().isEmpty());
+        assertEquals(COURIER_ID, draft.packages().getFirst().heldByCourierId());
+    }
+
     private ManualDispatchDraft manualDraft(String key, List<UUID> courierIds) throws Exception {
         var result = mockMvc.perform(post("/api/admin/manual-dispatch-drafts").with(admin())
                 .header("Idempotency-Key", key).contentType(MediaType.APPLICATION_JSON)
