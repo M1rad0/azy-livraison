@@ -858,6 +858,119 @@ class DailyWorkflowApiIntegrationTest {
     }
 
     @Test
+    void correctsACancellationRecordedInTheReportAndSynchronizesOnlyActualCash() throws Exception {
+        UUID packageId = packageId(createRequest(CLIENT_ID, SERVICE_DATE, 1), 0);
+        jdbcTemplate.update("""
+                UPDATE delivery_package SET amount_to_collect_ariary = 30000,
+                    delivery_fee_ariary = 5000, final_delivery_fee_ariary = 5000 WHERE id = ?
+                """, packageId);
+        installPlan(SERVICE_DATE, List.of(packageId));
+
+        MvcResult cancelled = updateOutcome(packageId, "CANCELLED", null, 1);
+        JsonNode cancellation = packageNode(cancelled, packageId);
+        assertThat(cancellation.path("finalOutcome").asText()).isEqualTo("CANCELLED");
+        assertThat(cancellation.path("technicalStatus").asText()).isEqualTo("DISPATCHED");
+        assertThat(cancellation.hasNonNull("actualCourierId")).isFalse();
+        assertThat(cashBalance("COURIER:" + ACTUAL_COURIER_ID)).isZero();
+
+        MvcResult delivered = updateOutcome(packageId, "DELIVERED", 27_500L, 2);
+        JsonNode delivery = packageNode(delivered, packageId);
+        assertThat(delivery.path("finalOutcome").asText()).isEqualTo("DELIVERED");
+        assertThat(delivery.path("actualCollectedAriary").asLong()).isEqualTo(27_500);
+        assertThat(delivery.path("actualCourierId").asText()).isEqualTo(ACTUAL_COURIER_ID.toString());
+        assertThat(cashBalance("COURIER:" + ACTUAL_COURIER_ID)).isEqualTo(27_500);
+        assertThat(cashBalance("COURIER:" + PLANNED_COURIER_ID)).isZero();
+        long collections = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM cash_ledger_movement WHERE kind = 'COLLECTION'", Long.class);
+        updateOutcome(packageId, "DELIVERED", 27_500L, 3);
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM cash_ledger_movement WHERE kind = 'COLLECTION'", Long.class))
+                .as("repeating the same correction never collects the money twice")
+                .isEqualTo(collections);
+
+        updateOutcome(packageId, "CANCELLED", null, 4);
+        assertThat(cashBalance("COURIER:" + ACTUAL_COURIER_ID)).isZero();
+        MvcResult returned = updateOutcome(packageId, "RETURN_TO_SENDER", 1_000L, 5);
+        assertThat(packageNode(returned, packageId).path("finalOutcome").asText()).isEqualTo("RETURN_TO_SENDER");
+        assertThat(cashBalance("COURIER:" + ACTUAL_COURIER_ID)).isEqualTo(1_000);
+
+        updateOutcome(packageId, "CANCELLED", null, 6);
+        MvcResult postponed = updateOutcome(packageId, "POSTPONED", null, 7);
+        JsonNode postponement = packageNode(postponed, packageId);
+        assertThat(postponement.path("finalOutcome").asText()).isEqualTo("POSTPONED");
+        assertThat(postponement.path("version").asLong()).isEqualTo(8);
+        assertThat(postponement.hasNonNull("actualCourierId")).isFalse();
+        assertThat(postponement.hasNonNull("actualCollectedAriary")).isFalse();
+        assertThat(cashBalance("COURIER:" + ACTUAL_COURIER_ID)).isZero();
+        assertThat(objectMapper.readTree(postponed.getResponse().getContentAsString())
+                .path("totals").path("deliveryFeesAriary").asLong()).isZero();
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM delivery_event
+                WHERE delivery_package_id = ? AND event_type = 'PACKAGE_OUTCOME_RECORDED'
+                  AND from_status = 'CANCELLED'
+                  AND to_status IN ('DELIVERED', 'RETURN_TO_SENDER', 'POSTPONED')
+                """, Long.class, packageId)).isEqualTo(3);
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT cancelled_before_processing_at FROM delivery_package WHERE id = ?
+                """, java.sql.Timestamp.class, packageId)).isNull();
+    }
+
+    @Test
+    void cancellationCorrectionsKeepVersionAndClosureLocksAndNeverRestorePreProcessingCancellations() throws Exception {
+        JsonNode request = createRequest(CLIENT_ID, SERVICE_DATE, 2);
+        UUID removedId = packageId(request, 0);
+        UUID packageId = packageId(request, 1);
+        mockMvc.perform(post("/api/admin/delivery-packages/{id}/cancel", removedId)
+                        .with(admin()).contentType(MediaType.APPLICATION_JSON).content("{\"version\":0}"))
+                .andExpect(status().isNoContent());
+        installPlan(SERVICE_DATE, List.of(packageId));
+        updateOutcome(packageId, "CANCELLED", null, 1);
+
+        String delivery = """
+                {"outcome":"DELIVERED","actualCollectedAriary":10000,"actualCourierId":"%s","version":%d}
+                """;
+        mockMvc.perform(put("/api/admin/delivery-days/{date}/packages/{id}/outcome", SERVICE_DATE, removedId)
+                        .with(admin()).contentType(MediaType.APPLICATION_JSON)
+                        .content(delivery.formatted(ACTUAL_COURIER_ID, 1)))
+                .andExpect(status().isNotFound());
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT cancelled_before_processing_at FROM delivery_package WHERE id = ?
+                """, java.sql.Timestamp.class, removedId)).isNotNull();
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT final_outcome FROM delivery_package WHERE id = ?", String.class, removedId)).isNull();
+
+        mockMvc.perform(put("/api/admin/delivery-days/{date}/packages/{id}/outcome", SERVICE_DATE, packageId)
+                        .with(admin()).contentType(MediaType.APPLICATION_JSON)
+                        .content(delivery.formatted(ACTUAL_COURIER_ID, 1)))
+                .andExpect(status().isConflict());
+        long closedClientVersion = closeClient(CLIENT_ID, 0);
+        mockMvc.perform(put("/api/admin/delivery-days/{date}/packages/{id}/outcome", SERVICE_DATE, packageId)
+                        .with(admin()).contentType(MediaType.APPLICATION_JSON)
+                        .content(delivery.formatted(ACTUAL_COURIER_ID, 2)))
+                .andExpect(status().isConflict());
+
+        MvcResult closed = mockMvc.perform(post("/api/admin/delivery-days/{date}/close", SERVICE_DATE)
+                        .with(admin()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"version\":" + closedClientVersion + "}"))
+                .andExpect(status().isOk()).andReturn();
+        mockMvc.perform(put("/api/admin/delivery-days/{date}/packages/{id}/outcome", SERVICE_DATE, packageId)
+                        .with(admin()).contentType(MediaType.APPLICATION_JSON)
+                        .content(delivery.formatted(ACTUAL_COURIER_ID, 2)))
+                .andExpect(status().isConflict());
+        assertThat(packageNode(closed, packageId).path("finalOutcome").asText()).isEqualTo("CANCELLED");
+        assertThat(cashBalance("COURIER:" + ACTUAL_COURIER_ID)).isZero();
+
+        long closedDayVersion = objectMapper.readTree(closed.getResponse().getContentAsString()).path("version").asLong();
+        mockMvc.perform(post("/api/admin/delivery-days/{date}/reopen", SERVICE_DATE)
+                        .with(admin()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"version\":" + closedDayVersion + ",\"reason\":\"Correction annulation\"}"))
+                .andExpect(status().isOk());
+        MvcResult corrected = updateOutcome(packageId, "DELIVERED", 10_000L, 2);
+        assertThat(packageNode(corrected, packageId).path("finalOutcome").asText()).isEqualTo("DELIVERED");
+        assertThat(cashBalance("COURIER:" + ACTUAL_COURIER_ID)).isEqualTo(10_000);
+    }
+
+    @Test
     void followsActualCashWithoutCommissionAndPaysTheSellerThroughTheNewRegister() throws Exception {
         UUID packageId = packageId(createRequest(CLIENT_ID, SERVICE_DATE, 1), 0);
         jdbcTemplate.update("""
@@ -920,7 +1033,7 @@ class DailyWorkflowApiIntegrationTest {
 
     private MvcResult updateOutcome(UUID packageId, String outcome, Long actual, long version) throws Exception {
         String actualJson = actual == null ? "null" : actual.toString();
-        String courierJson = "POSTPONED".equals(outcome)
+        String courierJson = "POSTPONED".equals(outcome) || "CANCELLED".equals(outcome)
                 ? "null"
                 : "\"" + ACTUAL_COURIER_ID + "\"";
         return mockMvc.perform(put("/api/admin/delivery-days/{date}/packages/{id}/outcome",

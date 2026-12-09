@@ -309,6 +309,106 @@ describe('AdminDailyOperationsPanel', () => {
     expect(screen.getByText(/Prévu lors du dispatch : Hery/)).toBeInTheDocument()
   })
 
+  it.each((['NORMAL', 'EXPRESS'] as const).flatMap((requestKind) =>
+    (['DELIVERED', 'POSTPONED', 'RETURN_TO_SENDER'] as const).map((outcome) => ({ requestKind, outcome })),
+  ))('corrige un colis $requestKind annulé en $outcome avant clôture', async ({ requestKind, outcome }) => {
+    const cancelledPackage: DailyOperationPackage = {
+      ...packageFixture, requestKind, finalOutcome: 'CANCELLED', finalState: true,
+      actualCollectedAriary: null, actualCourierId: null, actualCourierName: null,
+      outcomeNote: 'Annulation saisie par erreur', version: 7,
+    }
+    let operationDay = requestKind === 'EXPRESS'
+      ? expressOnlyDayFixture(cancelledPackage) : dayFixture(cancelledPackage)
+    const recovered = outcome === 'DELIVERED' ? 25_000 : 0
+    const hasActualCourier = outcome !== 'POSTPONED'
+    const note = 'Situation corrigée avec le livreur'
+    const fetchMock = vi.fn().mockImplementation((input: string | URL | Request) => {
+      const url = String(input)
+      if (url.endsWith('/packages/package-1/outcome')) {
+        const chargedFee = hasActualCourier ? 3_000 : 0
+        const updatedPackage: DailyOperationPackage = {
+          ...cancelledPackage, finalOutcome: outcome,
+          actualCollectedAriary: hasActualCourier ? recovered : null,
+          actualCourierId: hasActualCourier ? 'courier-1' : null,
+          actualCourierName: hasActualCourier ? 'Hery' : null,
+          recoveredAriary: recovered, chargedDeliveryFeeAriary: chargedFee,
+          amountToRemitAriary: recovered - chargedFee, outcomeNote: note, version: 8,
+        }
+        operationDay = requestKind === 'EXPRESS'
+          ? expressOnlyDayFixture(updatedPackage) : dayFixture(updatedPackage)
+        return Promise.resolve(jsonResponse(operationDay))
+      }
+      return Promise.resolve(jsonResponse(url.endsWith('/client-closures') ? closureFixture(operationDay) : operationDay))
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    const onChanged = vi.fn()
+    render(<AdminDailyOperationsPanel accessToken="admin-token" date="2026-08-24" couriers={couriers} onDateChange={vi.fn()} onOpenDispatch={vi.fn()} onChanged={onChanged} />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Modifier' }))
+    expect(screen.getByRole('radio', { name: /^Annulé/ })).toBeChecked()
+    expect(screen.queryByLabelText(/Montant réellement récupéré/)).not.toBeInTheDocument()
+    const outcomeLabel = { DELIVERED: /^Livré/, POSTPONED: /^Reporté/, RETURN_TO_SENDER: /^À retourner/ }[outcome]
+    fireEvent.click(screen.getByRole('radio', { name: outcomeLabel }))
+    if (hasActualCourier) {
+      expect(screen.getByLabelText('Livreur réellement intervenu')).toHaveValue('Hery')
+      expect(screen.getByLabelText(/Montant réellement récupéré/)).toHaveValue(recovered)
+    } else {
+      expect(screen.queryByLabelText('Livreur réellement intervenu')).not.toBeInTheDocument()
+    }
+    fireEvent.change(screen.getByLabelText('Note facultative'), { target: { value: note } })
+    fireEvent.click(screen.getByRole('button', { name: 'Enregistrer cet état' }))
+
+    await waitFor(() => expect(onChanged).toHaveBeenCalledOnce())
+    expect(fetchMock).toHaveBeenCalledWith('/api/admin/delivery-days/2026-08-24/packages/package-1/outcome', expect.objectContaining({
+      method: 'PUT',
+      body: JSON.stringify({ outcome, actualCollectedAriary: hasActualCourier ? recovered : null,
+        actualCourierId: hasActualCourier ? 'courier-1' : null, note, version: 7 }),
+    }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(screen.getByText(note)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Modifier' })).toBeEnabled()
+  })
+
+  it.each((['NORMAL', 'EXPRESS'] as const).flatMap((requestKind) =>
+    (['CLIENT', 'DAY'] as const).map((scope) => ({ requestKind, scope })),
+  ))('interdit la correction d’une annulation $requestKind après clôture $scope', async ({ requestKind, scope }) => {
+    const cancelledPackage: DailyOperationPackage = {
+      ...packageFixture, requestKind, finalOutcome: 'CANCELLED', finalState: true,
+    }
+    const operationDay = {
+      ...(requestKind === 'EXPRESS' ? expressOnlyDayFixture(cancelledPackage) : dayFixture(cancelledPackage)),
+      ...(scope === 'DAY' ? { status: 'CLOSED' as const } : {}),
+    }
+    const fetchMock = vi.fn().mockImplementation((input: string | URL | Request) => Promise.resolve(jsonResponse(
+      String(input).endsWith('/client-closures') ? closureFixture(operationDay, true) : operationDay,
+    )))
+    vi.stubGlobal('fetch', fetchMock)
+    render(<AdminDailyOperationsPanel accessToken="admin-token" date="2026-08-24" couriers={couriers} onDateChange={vi.fn()} onOpenDispatch={vi.fn()} onChanged={vi.fn()} />)
+
+    await screen.findByText('Rakoto')
+    if (scope === 'CLIENT') {
+      const modify = screen.getByRole('button', { name: 'Modifier' })
+      expect(modify).toBeDisabled()
+      fireEvent.click(modify)
+    } else {
+      expect(screen.queryByRole('button', { name: 'Modifier' })).not.toBeInTheDocument()
+    }
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/outcome'))).toBe(false)
+  })
+
+  it.each(['NORMAL', 'EXPRESS'] as const)('ne rétablit pas une annulation %s avant traitement depuis le compte rendu', async (requestKind) => {
+    const cancelledPackage: DailyOperationPackage = {
+      ...packageFixture, requestKind, technicalStatus: 'PENDING', finalOutcome: 'CANCELLED', finalState: true,
+    }
+    vi.stubGlobal('fetch', dayFetch(requestKind === 'EXPRESS' ? expressOnlyDayFixture(cancelledPackage) : dayFixture(cancelledPackage)))
+    render(<AdminDailyOperationsPanel accessToken="admin-token" date="2026-08-24" couriers={couriers} onDateChange={vi.fn()} onOpenDispatch={vi.fn()} onChanged={vi.fn()} />)
+
+    await screen.findByText('Rakoto')
+    expect(screen.queryByRole('button', { name: 'Modifier' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Modifier le colis' })).not.toBeInTheDocument()
+  })
+
   it('efface le livreur réel quand un colis est finalement reporté', async () => {
     const delivered = {
       ...packageFixture,

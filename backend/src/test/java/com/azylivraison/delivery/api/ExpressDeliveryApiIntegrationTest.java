@@ -1,5 +1,6 @@
 package com.azylivraison.delivery.api;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.startsWith;
 import static org.mockito.ArgumentMatchers.anyList;
@@ -124,6 +125,76 @@ class ExpressDeliveryApiIntegrationTest {
         mockMvc.perform(get("/api/admin/express-deliveries").with(admin()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].request.id").value(requestId));
+    }
+
+    @Test
+    void correctsAnExpressCancellationAfterTheRequestIsCompletedWithoutANormalDispatch() throws Exception {
+        MvcResult creation = mockMvc.perform(post("/api/admin/clients/{clientId}/delivery-requests", CLIENT_ID)
+                        .with(admin()).contentType(MediaType.APPLICATION_JSON).content(expressRequestJson()))
+                .andExpect(status().isCreated()).andReturn();
+        var created = objectMapper.readTree(creation.getResponse().getContentAsString());
+        UUID requestId = UUID.fromString(created.path("id").asText());
+        UUID packageId = UUID.fromString(created.path("packages").get(0).path("id").asText());
+        String serviceDate = created.path("requestedDate").asText();
+        mockMvc.perform(post("/api/admin/express-deliveries/{id}/confirm", requestId)
+                        .with(admin()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"courierIds\":[\"" + COURIER_ID + "\"],\"version\":0}"))
+                .andExpect(status().isOk());
+
+        String outcomeUrl = "/api/admin/delivery-days/{date}/packages/{id}/outcome";
+        mockMvc.perform(put(outcomeUrl, serviceDate, packageId)
+                        .with(admin()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"outcome\":\"CANCELLED\",\"note\":\"Erreur de saisie\",\"version\":1}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("OPEN"))
+                .andExpect(jsonPath("$.dispatchPlanId").doesNotExist())
+                .andExpect(jsonPath("$.packages[0].finalOutcome").value("CANCELLED"))
+                .andExpect(jsonPath("$.packages[0].version").value(2));
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT express_status FROM delivery_request WHERE id = ?", String.class, requestId))
+                .isEqualTo("COMPLETED");
+
+        String delivery = """
+                {"outcome":"DELIVERED","actualCollectedAriary":19500,"actualCourierId":"%s","version":%d}
+                """;
+        mockMvc.perform(put(outcomeUrl, serviceDate, packageId)
+                        .with(admin()).contentType(MediaType.APPLICATION_JSON)
+                        .content(delivery.formatted(COURIER_ID, 2)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("OPEN"))
+                .andExpect(jsonPath("$.packages[0].finalOutcome").value("DELIVERED"))
+                .andExpect(jsonPath("$.packages[0].actualCourierId").value(COURIER_ID.toString()))
+                .andExpect(jsonPath("$.packages[0].actualCollectedAriary").value(19500))
+                .andExpect(jsonPath("$.packages[0].version").value(3));
+        assertThat(courierCashBalance()).isEqualTo(19_500);
+        long collections = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM cash_ledger_movement WHERE kind = 'COLLECTION'", Long.class);
+        mockMvc.perform(put(outcomeUrl, serviceDate, packageId)
+                        .with(admin()).contentType(MediaType.APPLICATION_JSON)
+                        .content(delivery.formatted(COURIER_ID, 3)))
+                .andExpect(status().isOk());
+        assertThat(courierCashBalance()).isEqualTo(19_500);
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM cash_ledger_movement WHERE kind = 'COLLECTION'", Long.class))
+                .isEqualTo(collections);
+
+        mockMvc.perform(put(outcomeUrl, serviceDate, packageId)
+                        .with(admin()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"outcome\":\"CANCELLED\",\"version\":4}"))
+                .andExpect(status().isOk());
+        assertThat(courierCashBalance()).isZero();
+        mockMvc.perform(put(outcomeUrl, serviceDate, packageId)
+                        .with(admin()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"outcome\":\"POSTPONED\",\"version\":5}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.packages[0].finalOutcome").value("POSTPONED"))
+                .andExpect(jsonPath("$.packages[0].actualCourierId").doesNotExist())
+                .andExpect(jsonPath("$.packages[0].version").value(6))
+                .andExpect(jsonPath("$.totals.recoveredAriary").value(0))
+                .andExpect(jsonPath("$.totals.deliveryFeesAriary").value(0));
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT express_status FROM delivery_request WHERE id = ?", String.class, requestId))
+                .isEqualTo("COMPLETED");
     }
 
     @Test
@@ -576,6 +647,17 @@ class ExpressDeliveryApiIntegrationTest {
                 .andExpect(jsonPath("$.packages[0].deliveryFeeAriary").value(4400))
                 .andExpect(jsonPath("$.packages[0].desiredDeliveryTime").value(startsWith("18:30")))
                 .andExpect(jsonPath("$.packages[0].desiredDeliveryEndTime").value(startsWith("19:30")));
+    }
+
+    private long courierCashBalance() throws Exception {
+        MvcResult result = mockMvc.perform(get("/api/admin/cash-ledger").with(admin()))
+                .andExpect(status().isOk()).andReturn();
+        for (var account : objectMapper.readTree(result.getResponse().getContentAsString()).path("accounts")) {
+            if (("COURIER:" + COURIER_ID).equals(account.path("key").asText())) {
+                return account.path("balanceAriary").asLong();
+            }
+        }
+        throw new AssertionError("Courier cash account missing");
     }
 
     private String expressRequestJson() {

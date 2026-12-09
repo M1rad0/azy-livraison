@@ -482,7 +482,6 @@ export function AdminDailyOperationsPanel({
                     )}
                     {(day.status === 'DISPATCHED' || (day.status === 'OPEN' && deliveryPackage.requestKind === 'EXPRESS'))
                       && deliveryPackage.technicalStatus === 'DISPATCHED'
-                      && deliveryPackage.finalOutcome !== 'CANCELLED'
                       && !(deliveryPackage.finalOutcome === 'POSTPONED' && deliveryPackage.carriedForwardToPackageId) && (
                       <button className="admin-button admin-button--small" type="button" disabled={clientClosed || Boolean(busyAction)} title={clientClosed ? 'Le compte de ce client est clôturé.' : undefined} onClick={() => { setDialogError(undefined); setEditingPackage(deliveryPackage) }}>{deliveryPackage.finalOutcome ? 'Modifier' : 'Renseigner'}</button>
                     )}

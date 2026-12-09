@@ -99,7 +99,7 @@ L'action **Modifier le colis** du compte rendu permet à l'administrateur de cor
 Après le dispatch, l'administrateur attribue à chaque colis une issue finale :
 
 - `DELIVERED` : livré ; le montant réellement récupéré vaut par défaut le montant prévu mais reste modifiable ;
-- `CANCELLED` : annulé avant dispatch, sans frais de livraison ;
+- `CANCELLED` : annulation déclarée dans le compte rendu, sans frais ni encaissement ; l'état reste corrigeable avec **Modifier** tant que le client et la journée ne sont pas clôturés. L'annulation avant traitement reste distincte et ne réapparaît pas dans le compte rendu ;
 - `POSTPONED` : reporté, sans frais sur la journée d'origine ; après clôture du compte client ou de la journée, il reste dans l'onglet **Reportés** jusqu'à sa reprogrammation manuelle à une date choisie, avec un nouveau retrait ;
 - `RETURN_TO_SENDER` : livraison non aboutie à retourner à l'expéditeur, avec frais de livraison et suivi séparé du retour physique.
 
