@@ -56,27 +56,29 @@ describe('répartition automatique facultative', () => {
     expect((await automaticallyAssignPhase(draft, 'COLLECTION', 'token')).collections).toEqual(next.collections)
   })
 
-  it('commence les livraisons à la dernière récupération et conserve leurs affectations', async () => {
+  it('optimise les livraisons entre destinations uniquement et conserve les récupérations', async () => {
     let draft = assignPoint(oppositeAxes(), 'COLLECTION', 'r1', 'c1')
     draft = assignPoint(draft, 'COLLECTION', 'r2', 'c2')
     draft = changeManualStep(draft, 'DELIVERY')
     const next = await automaticallyAssignPhase(draft, 'DELIVERY', 'token')
     expect(next.collections).toBe(draft.collections)
     expect(manualTransfers(next)).toEqual([])
-    expect(assignmentIds(next, 'DELIVERY', 'c1')).toEqual(['p1', 'p2'])
+    expect(new Set(assignmentIds(next, 'DELIVERY', 'c1'))).toEqual(new Set(['p1', 'p2']))
     const points = vi.mocked(calculateRoutingMatrix).mock.calls[0][0]
-    expect(points.slice(0, 2).map((p) => p.latitude)).toEqual([1, 9])
-    expect(points.some((p) => p.latitude === 0 || p.latitude === 10)).toBe(false)
+    expect(points.map((p) => p.latitude)).toEqual([2, 8])
+    expect(points.some((p) => [0, 1, 9, 10].includes(p.latitude))).toBe(false)
   })
 
-  it('ne crée pas d’échange pour un petit gain', async () => {
+  it('autorise un échange même pour un petit gain de distance entre colis', async () => {
     let draft = draftFixture()
     draft.couriers.forEach((courier) => { courier.departure = point(0) })
     draft.pickups.forEach((pickup) => { pickup.location = point(0) })
     draft.packages.forEach((pkg, i) => { pkg.destination = point(i ? -.1 : .1) })
     draft = assignPoint(assignPoint(draft, 'COLLECTION', 'r1', 'c1'), 'COLLECTION', 'r2', 'c2')
     draft = changeManualStep(draft, 'DELIVERY')
-    expect(manualTransfers(await automaticallyAssignPhase(draft, 'DELIVERY', 'token'))).toHaveLength(0)
+    const next = await automaticallyAssignPhase(draft, 'DELIVERY', 'token')
+    expect(manualTransfers(next)).toHaveLength(1)
+    expect(manualTransfers(next)[0].package.packageId).toBe('p2')
   })
 
   it('regroupe deux destinations du même axe quand un échange évite un long détour', async () => {
