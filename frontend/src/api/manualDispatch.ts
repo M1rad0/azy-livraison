@@ -12,6 +12,7 @@ export interface ManualDraftCourier {
   averageSpeedKmh: number
   departureAt: string
   departure: ConfirmedLocation
+  deliveryLoadPercent?: number | null
 }
 export interface ManualPackage {
   packageId: string

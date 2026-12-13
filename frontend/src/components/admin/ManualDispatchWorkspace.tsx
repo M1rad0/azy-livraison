@@ -13,6 +13,47 @@ import { automaticallyAssignPhase } from './manualDispatchAutomatic'
 import './ManualDispatchWorkspace.css'
 import { formatOneHourWindow } from '../../deliveryWindows'
 import { DispatchBriefingView } from './AdminBriefingPanel'
+import { deliveryLoadTargets, equalDeliveryLoadShares, validateDeliveryLoadShares } from './deliveryLoadShares'
+
+function deliveryLoadInputs(couriers: ManualDispatchDraft['couriers']): Record<string, string> {
+  const implicit = couriers.every((courier) => courier.deliveryLoadPercent == null)
+  const defaults = implicit ? equalDeliveryLoadShares(couriers) : undefined
+  return Object.fromEntries(couriers.map((courier) => [courier.courierId,
+    String(defaults?.[courier.courierId] ?? courier.deliveryLoadPercent ?? '')]))
+}
+
+function enteredDeliveryLoads(couriers: ManualDispatchDraft['couriers'], inputs: Record<string, string>) {
+  return couriers.map((courier) => ({ ...courier,
+    deliveryLoadPercent: /^\d{1,3}(?:[.,]\d{1,2})?$/.test(inputs[courier.courierId] ?? '')
+      ? Number(inputs[courier.courierId].replace(',', '.')) : Number.NaN,
+  }))
+}
+
+const formatLoadPercent = (value: number) => new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 2 }).format(value)
+
+type PendingDeliveryLoadEdit = {
+  version: number
+  inputs: Record<string, string>
+  working: ManualDispatchDraft
+  dirty: boolean
+}
+
+// A section change unmounts the editor without going through its Close button.
+// Keep incomplete edits only in memory, and only for the same server version.
+const pendingDeliveryLoadEdits = new Map<string, PendingDeliveryLoadEdit>()
+
+export function clearPendingDeliveryLoadEdits(draftId: string) {
+  pendingDeliveryLoadEdits.delete(draftId)
+}
+
+function pendingDeliveryLoadEdit(draft: ManualDispatchDraft) {
+  const pending = pendingDeliveryLoadEdits.get(draft.id)
+  if (pending && pending.version !== draft.version) {
+    clearPendingDeliveryLoadEdits(draft.id)
+    return undefined
+  }
+  return pending
+}
 
 export function ManualDispatchReview({ draft }: { draft: ManualDispatchDraft }) {
   return <DispatchBriefingView draft={draft} />
@@ -27,8 +68,9 @@ export function ManualDispatchWorkspace({ accessToken, draft, onDraftChange, onF
   onClose?: () => void
 }) {
   const headingId = useId()
-  const [working, setWorking] = useState(draft)
-  const [dirty, setDirty] = useState(false)
+  const [pendingEdit] = useState(() => pendingDeliveryLoadEdit(draft))
+  const [working, setWorking] = useState(pendingEdit?.working ?? draft)
+  const [dirty, setDirty] = useState(pendingEdit?.dirty ?? false)
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState<string>()
   const [view, setView] = useState<'list' | 'map'>('list')
@@ -37,14 +79,23 @@ export function ManualDispatchWorkspace({ accessToken, draft, onDraftChange, onF
   const [conflict, setConflict] = useState(false)
   const [saveFailed, setSaveFailed] = useState(false)
   const [automating, setAutomating] = useState(false)
+  const [loadInputs, setLoadInputs] = useState(() => pendingEdit?.inputs ?? deliveryLoadInputs(draft.couriers))
   const [automaticUndo, setAutomaticUndo] = useState<Pick<ManualDispatchDraft, 'collections' | 'deliveries'> & { phase: 'COLLECTION' | 'DELIVERY' }>()
   const automaticAbort = useRef<AbortController | null>(null)
   const busyRef = useRef(false)
-  const dirtyRef = useRef(false)
+  const dirtyRef = useRef(pendingEdit?.dirty ?? false)
+  const invalidLoadRef = useRef(false)
   const workingRef = useRef(working)
   workingRef.current = working
   const phase = working.step === 'COLLECTION' ? 'COLLECTION' : 'DELIVERY'
   const editable = !busy && !automating && !conflict
+  const enteredCouriers = enteredDeliveryLoads(working.couriers, loadInputs)
+  const loadError = validateDeliveryLoadShares(enteredCouriers)
+  const invalidLoads = working.step === 'DELIVERY' && !!loadError
+  invalidLoadRef.current = invalidLoads
+  const loadTotal = enteredCouriers.reduce((sum, courier) => sum + (Number.isFinite(courier.deliveryLoadPercent) ? courier.deliveryLoadPercent : 0), 0)
+  const loadTargets = loadError ? undefined : deliveryLoadTargets(enteredCouriers, working.packages.length)
+  const canProceed = editable && !invalidLoads
   const missingPickups = working.pickups.filter((p) => !working.collections.some((c) => c.pickupId === p.id)).length
   const missingPackages = working.packages.filter((p) => !working.deliveries.some((d) => d.packageId === p.packageId)).length
   const courierOptions = working.couriers.map((c) => ({ id: c.courierId, name: c.name, contact: c.contact, active: true }))
@@ -53,17 +104,17 @@ export function ManualDispatchWorkspace({ accessToken, draft, onDraftChange, onF
     : deliveryAxes(working.packages.map((p) => ({ id: p.packageId, location: p.destination }))), [working.pickups, working.packages, working.hub, phase])
 
   useEffect(() => {
-    if (!dirty) return
+    if (!dirty && !invalidLoads) return
     const listener = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = '' }
     window.addEventListener('beforeunload', listener)
     return () => window.removeEventListener('beforeunload', listener)
-  }, [dirty])
+  }, [dirty, invalidLoads])
 
   useEffect(() => () => { automaticAbort.current?.abort() }, [])
 
   useEffect(() => () => {
     // Flush the debounce when switching to another portal section.
-    if (!dirtyRef.current || busyRef.current) return
+    if (!dirtyRef.current || busyRef.current || invalidLoadRef.current) return
     const current = workingRef.current
     void saveManualDraft(current.id, current.version, { step: current.step, couriers: current.couriers,
       collections: current.collections, deliveries: current.deliveries }, accessToken).catch(() => {
@@ -71,11 +122,28 @@ export function ManualDispatchWorkspace({ accessToken, draft, onDraftChange, onF
     })
   }, [accessToken])
 
-  function change(next: ManualDispatchDraft) {
+  function change(next: ManualDispatchDraft, preserveAutomaticUndo = false) {
     if (busyRef.current || automaticAbort.current || conflict) return
     workingRef.current = next; dirtyRef.current = true
+    if (invalidLoadRef.current) pendingDeliveryLoadEdits.set(next.id, {
+      version: next.version, inputs: loadInputs, working: next, dirty: true,
+    })
     setWorking(next); setDirty(true); setMessage(undefined); setSaveFailed(false)
-    setAutomaticUndo(undefined)
+    if (!preserveAutomaticUndo) setAutomaticUndo(undefined)
+  }
+
+  function updateDeliveryLoads(nextInputs: Record<string, string>) {
+    if (!editable || busyRef.current || automaticAbort.current) return
+    setLoadInputs(nextInputs)
+    const nextCouriers = enteredDeliveryLoads(workingRef.current.couriers, nextInputs)
+    invalidLoadRef.current = !!validateDeliveryLoadShares(nextCouriers)
+    if (invalidLoadRef.current) pendingDeliveryLoadEdits.set(workingRef.current.id, {
+      version: workingRef.current.version, inputs: nextInputs, working: workingRef.current, dirty: dirtyRef.current,
+    })
+    else {
+      clearPendingDeliveryLoadEdits(workingRef.current.id)
+      change({ ...workingRef.current, couriers: nextCouriers }, true)
+    }
   }
 
   async function persist() {
@@ -84,13 +152,14 @@ export function ManualDispatchWorkspace({ accessToken, draft, onDraftChange, onF
       step: current.step, couriers: current.couriers, collections: current.collections, deliveries: current.deliveries,
     }, accessToken)
     workingRef.current = saved
+    clearPendingDeliveryLoadEdits(saved.id)
     dirtyRef.current = false
     setWorking(saved); setDirty(false); onDraftChange(saved)
     return saved
   }
 
   async function save(finalize = false) {
-    if (busyRef.current || automaticAbort.current || conflict) return
+    if (busyRef.current || automaticAbort.current || conflict || invalidLoadRef.current) return
     busyRef.current = true; setBusy(true); setMessage(undefined)
     try {
       const current = dirty ? await persist() : workingRef.current
@@ -104,7 +173,7 @@ export function ManualDispatchWorkspace({ accessToken, draft, onDraftChange, onF
 
   // Keep navigation safe while also offering an explicit save action.
   useEffect(() => {
-    if (!dirty || busy || automating || conflict || saveFailed) return
+    if (!dirty || busy || automating || conflict || saveFailed || invalidLoads) return
     const timer = window.setTimeout(() => { void save() }, 1200)
     return () => window.clearTimeout(timer)
   })
@@ -115,6 +184,8 @@ export function ManualDispatchWorkspace({ accessToken, draft, onDraftChange, onF
       const saved = await getActiveManualDraft(working.serviceDate, accessToken)
       if (!saved) { onCancelled(); return }
       workingRef.current = saved; dirtyRef.current = false
+      clearPendingDeliveryLoadEdits(saved.id)
+      setLoadInputs(deliveryLoadInputs(saved.couriers)); invalidLoadRef.current = false
       setWorking(saved); setDirty(false); setConflict(false); setMessage(undefined); onDraftChange(saved)
     } catch (error) { setMessage(errorMessage(error)) }
   }
@@ -122,13 +193,16 @@ export function ManualDispatchWorkspace({ accessToken, draft, onDraftChange, onF
   async function abandon() {
     if (busyRef.current || !window.confirm('Abandonner ce brouillon et rouvrir les demandes pour cette date ?')) return
     busyRef.current = true; setBusy(true)
-    try { await cancelManualDraft(working.id, working.version, accessToken); dirtyRef.current = false; onCancelled() }
+    try {
+      await cancelManualDraft(working.id, working.version, accessToken)
+      clearPendingDeliveryLoadEdits(working.id); dirtyRef.current = false; onCancelled()
+    }
     catch (error) { setMessage(errorMessage(error)) }
     finally { busyRef.current = false; setBusy(false) }
   }
 
   async function close() {
-    if (busyRef.current || conflict) return
+    if (busyRef.current || conflict || invalidLoadRef.current) return
     busyRef.current = true; setBusy(true)
     try { if (dirty) await persist(); onClose?.() }
     catch (error) { setMessage(errorMessage(error)); setSaveFailed(true) }
@@ -136,18 +210,18 @@ export function ManualDispatchWorkspace({ accessToken, draft, onDraftChange, onF
   }
 
   function go(step: ManualDispatchStep) {
-    if ((step !== 'COLLECTION' && missingPickups) || (step === 'REVIEW' && missingPackages)) return
+    if (invalidLoadRef.current || (step !== 'COLLECTION' && missingPickups) || (step === 'REVIEW' && missingPackages)) return
     change(changeManualStep(working, step)); setSelected(undefined)
   }
 
   function assign(id: string, courier: string, before?: string) { change(assignPoint(working, phase, id, courier, before)) }
   async function autoAssign() {
-    if (!editable || busyRef.current || automaticAbort.current || working.step === 'REVIEW') return
+    if (!editable || busyRef.current || automaticAbort.current || invalidLoadRef.current || working.step === 'REVIEW') return
     const current = workingRef.current
     const assignments = phase === 'COLLECTION' ? current.collections : current.deliveries
     if (assignments.length && !window.confirm(phase === 'COLLECTION'
       ? 'Remplacer les affectations de récupération par une proposition automatique ? Les livraisons resteront inchangées et vous pourrez annuler cette proposition.'
-      : 'Proposer des tournées courtes entre les destinations, avec échanges possibles et créneaux indicatifs ? Les récupérations resteront inchangées et vous pourrez annuler cette proposition.')) return
+      : 'Proposer des tournées selon les charges définies et la proximité des destinations, avec échanges possibles et créneaux indicatifs ? Tous les livreurs recevront des colis si leur nombre le permet. Les récupérations resteront inchangées et vous pourrez annuler cette proposition.')) return
     const controller = new AbortController()
     automaticAbort.current = controller; setAutomating(true); setMessage(undefined)
     try {
@@ -225,14 +299,14 @@ export function ManualDispatchWorkspace({ accessToken, draft, onDraftChange, onF
   return <section className="admin-panel manual-workspace" aria-labelledby={headingId} aria-busy={busy || automating}>
     <header className="manual-workspace__header"><div><p className="admin-eyebrow">Dispatch manuel · {formatDate(working.serviceDate)}</p>
       <h2 id={headingId}>Organiser la journée</h2><p className="admin-muted">{working.packages.length} colis · {working.pickups.length} points de récupération · {working.couriers.length} livreurs</p></div>
-      <div className="admin-toolbar"><small role="status">{automating ? 'Recherche d’une répartition…' : busy ? 'Enregistrement…' : dirty ? 'Modifications en cours…' : 'Brouillon enregistré'}</small>
-        <button className="admin-button admin-button--ghost" type="button" disabled={!editable || !dirty} onClick={() => void save()}><Save />Enregistrer</button>
-        {onClose && <button className="admin-button admin-button--ghost" type="button" disabled={!editable} onClick={() => void close()}><X />Fermer</button>}</div>
+      <div className="admin-toolbar"><small role="status">{automating ? 'Recherche d’une répartition…' : busy ? 'Enregistrement…' : invalidLoads ? 'Charges à ajuster · modifications non enregistrées' : dirty ? 'Modifications en cours…' : 'Brouillon enregistré'}</small>
+        <button className="admin-button admin-button--ghost" type="button" disabled={!canProceed || !dirty} onClick={() => void save()}><Save />Enregistrer</button>
+        {onClose && <button className="admin-button admin-button--ghost" type="button" disabled={!canProceed} onClick={() => void close()}><X />Fermer</button>}</div>
     </header>
     <nav className="admin-segmented manual-steps" aria-label="Étapes du dispatch">{([
       ['COLLECTION', 'Récupérations'], ['DELIVERY', 'Livraisons'], ['REVIEW', 'Vérification'],
     ] as const).map(([step, label], i) => <button type="button" key={step} className={working.step === step ? 'is-active' : undefined}
-      aria-current={working.step === step ? 'step' : undefined} disabled={!editable || (step !== 'COLLECTION' && missingPickups > 0) || (step === 'REVIEW' && missingPackages > 0)}
+      aria-current={working.step === step ? 'step' : undefined} disabled={!canProceed || (step !== 'COLLECTION' && missingPickups > 0) || (step === 'REVIEW' && missingPackages > 0)}
       onClick={() => go(step)}><span>{i + 1}</span>{label}</button>)}</nav>
     {message && <div className="admin-callout admin-callout--error" role="alert"><span>{message}</span>{conflict && <button type="button" className="admin-button admin-button--ghost" onClick={() => void reload()}>Recharger le brouillon</button>}</div>}
     <details className="manual-departures"><summary>Départs des livreurs <small>Ralliement de référence : {locationLabel(working.hub)}</small></summary>
@@ -257,6 +331,26 @@ export function ManualDispatchWorkspace({ accessToken, draft, onDraftChange, onF
           {items.length ? <ul>{items.map((p) => <li key={p.packageId}><strong>{p.recipientName}</strong><span>{locationLabel(p.destination)}</span><small>{p.serviceClientName}{p.heldByCourierId ? ' · déjà en possession' : ''}</small></li>)}</ul> : <p className="admin-muted">Aucun colis disponible</p>}</section>
       })}</div>
     </details>}
+    {working.step === 'DELIVERY' && <section className="manual-load-shares" aria-labelledby={`${headingId}-loads`}>
+      <header><div><h3 id={`${headingId}-loads`}>Charge des livraisons</h3>
+        <p className="admin-muted">Réglez la part souhaitée de chaque livreur pour la proposition automatique. Les tournées restent modifiables à la main.</p></div>
+        <button type="button" className="admin-button admin-button--ghost" disabled={!editable} onClick={() => {
+          const equal = equalDeliveryLoadShares(working.couriers)
+          updateDeliveryLoads(Object.fromEntries(working.couriers.map((courier) => [courier.courierId, String(equal[courier.courierId])])))
+        }}>Répartir également</button></header>
+      <fieldset disabled={!editable}>{working.couriers.map((courier) => <div key={courier.courierId}>
+        <label htmlFor={`${headingId}-load-${courier.courierId}`}>{courier.name}</label>
+        <span className="manual-load-share-input"><input id={`${headingId}-load-${courier.courierId}`} type="text" inputMode="decimal"
+          aria-label={`Charge de ${courier.name}`} aria-invalid={!!loadError} aria-describedby={`${headingId}-load-status`}
+          value={loadInputs[courier.courierId] ?? ''} onChange={(event) => updateDeliveryLoads({ ...loadInputs, [courier.courierId]: event.target.value })} /><span aria-hidden="true">%</span></span>
+        <small>{loadTargets ? `Environ ${loadTargets[courier.courierId]} colis` : 'Cible à ajuster'}</small>
+      </div>)}</fieldset>
+      <div className={`manual-load-shares__status${loadError ? ' is-invalid' : ''}`} id={`${headingId}-load-status`}>
+        <strong>Total : {formatLoadPercent(loadTotal)} %</strong>
+        {loadError ? <p role="alert">{loadError} Les modifications restent à l’écran ; corrigez les charges pour les enregistrer et continuer.</p>
+          : <p>Les pourcentages guident le nombre de colis, avec des axes cohérents et au moins un colis par livreur lorsque c’est possible.</p>}
+      </div>
+    </section>}
     {working.step === 'REVIEW' ? <ManualDispatchReview draft={working} /> : <fieldset disabled={!editable} className="manual-board">
       <section className="manual-pool"><header><div><h3>{phase === 'COLLECTION' ? 'Points de récupération' : 'Colis à livrer'}</h3>
         <small>{phase === 'COLLECTION' ? missingPickups : missingPackages} à affecter</small></div>
@@ -284,13 +378,13 @@ export function ManualDispatchWorkspace({ accessToken, draft, onDraftChange, onF
     <footer className="manual-workspace__footer"><button type="button" className="admin-button admin-button--ghost" aria-label="Abandonner le brouillon" title="Abandonner le brouillon" disabled={!editable} onClick={() => void abandon()}><Trash2 /><span>Abandonner</span></button>
       {working.step !== 'REVIEW' && <button type="button" className="admin-button admin-button--ghost manual-workspace__automatic"
         aria-label={phase === 'COLLECTION' ? 'Répartition automatique des récupérations' : 'Répartition automatique des livraisons'}
-        title={phase === 'COLLECTION' ? 'Proposer des récupérations proches des départs, sans tenir compte du poids.' : 'Regrouper les destinations proches sur cinq axes souples, avec échanges libres et horaires indicatifs.'}
-        disabled={!editable || !working.couriers.length || !(phase === 'COLLECTION' ? working.pickups.length : working.packages.length) || (phase === 'DELIVERY' && !!missingPickups)} onClick={() => void autoAssign()}>
+        title={phase === 'COLLECTION' ? 'Proposer des récupérations proches des départs, sans tenir compte du poids.' : 'Respecter les charges souhaitées en regroupant les destinations proches sur cinq axes souples. Tous les livreurs travaillent si le nombre de colis le permet ; échanges et retouches libres.'}
+        disabled={!canProceed || !working.couriers.length || !(phase === 'COLLECTION' ? working.pickups.length : working.packages.length) || (phase === 'DELIVERY' && !!missingPickups)} onClick={() => void autoAssign()}>
         {automating ? <LoaderCircle className="admin-spin" aria-hidden="true" /> : <WandSparkles aria-hidden="true" />}<span>{automating ? 'Calcul en cours…' : 'Répartition automatique'}</span></button>}
-      <div className="admin-toolbar">{working.step !== 'COLLECTION' && <button type="button" className="admin-button admin-button--ghost" disabled={!editable} onClick={() => go(working.step === 'REVIEW' ? 'DELIVERY' : 'COLLECTION')}>Retour</button>}
-        {working.step === 'COLLECTION' && <button className="admin-button" type="button" disabled={!editable || missingPickups > 0} onClick={() => go('DELIVERY')}>Répartir les colis</button>}
-        {working.step === 'DELIVERY' && <button className="admin-button" type="button" disabled={!editable || missingPackages > 0} onClick={() => go('REVIEW')}>Vérifier le dispatch</button>}
-        {working.step === 'REVIEW' && <button className="admin-button" type="button" disabled={!editable || !!missingPickups || !!missingPackages} onClick={() => void save(true)}>{busy ? <LoaderCircle className="admin-spin" /> : <Check />}Valider le dispatch</button>}
+      <div className="admin-toolbar">{working.step !== 'COLLECTION' && <button type="button" className="admin-button admin-button--ghost" disabled={!canProceed} onClick={() => go(working.step === 'REVIEW' ? 'DELIVERY' : 'COLLECTION')}>Retour</button>}
+        {working.step === 'COLLECTION' && <button className="admin-button" type="button" disabled={!canProceed || missingPickups > 0} onClick={() => go('DELIVERY')}>Répartir les colis</button>}
+        {working.step === 'DELIVERY' && <button className="admin-button" type="button" disabled={!canProceed || missingPackages > 0} onClick={() => go('REVIEW')}>Vérifier le dispatch</button>}
+        {working.step === 'REVIEW' && <button className="admin-button" type="button" disabled={!canProceed || !!missingPickups || !!missingPackages} onClick={() => void save(true)}>{busy ? <LoaderCircle className="admin-spin" /> : <Check />}Valider le dispatch</button>}
       </div>
     </footer>
   </section>

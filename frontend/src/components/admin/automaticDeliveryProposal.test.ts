@@ -4,7 +4,7 @@ import type { ManualDispatchDraft } from '../../api/manualDispatch'
 import { calculateRoutingMatrix, type RoutingPoint } from '../../api/routing'
 import { draftFixture } from './manualDispatch.fixtures'
 import { automaticallyAssignPhase } from './manualDispatchAutomatic'
-import { assignmentIds } from './manualDispatchLayout'
+import { assignmentIds, manualTransfers } from './manualDispatchLayout'
 import { geographicAxis, geographicalCenter } from './manualDispatchGeography'
 
 vi.mock('../../api/routing', () => ({ calculateRoutingMatrix: vi.fn() }))
@@ -45,6 +45,19 @@ function assertComplete(draft: ManualDispatchDraft, count: number, activeCourier
       .map((delivery) => delivery.order).sort((a, b) => a - b)
     expect(orders).toEqual(orders.map((_, index) => index))
   }
+}
+
+function withLoadShares(draft: ManualDispatchDraft, shares: Array<number | null | undefined>) {
+  draft.couriers.forEach((courier, index) => { courier.deliveryLoadPercent = shares[index] })
+  return draft
+}
+
+function deliveryCounts(draft: ManualDispatchDraft) {
+  return draft.couriers.map((courier) => assignmentIds(draft, 'DELIVERY', courier.courierId).length)
+}
+
+function sameDestination(count: number, location: ConfirmedLocation = { latitude: 0, longitude: 0 }) {
+  return Array.from({ length: count }, () => ({ ...location }))
 }
 
 describe('proposition automatique des livraisons par proximité', () => {
@@ -94,6 +107,135 @@ describe('proposition automatique des livraisons par proximité', () => {
   it('laisse les livreurs surnuméraires sans colis plutôt que dupliquer des affectations', async () => {
     const draft = draftAt([{ latitude: 0, longitude: .01 }, { latitude: 0, longitude: .02 }], 8)
     assertComplete(await automaticallyAssignPhase(draft, 'DELIVERY', 'token'), 2, 2)
+  })
+
+  it('répartit 80/10/10 sans détour quand les colis ont la même destination, même si le petit porteur les a tous récupérés', async () => {
+    const draft = withLoadShares(draftAt(sameDestination(10), 3), [80, 10, 10])
+    draft.collections.forEach((collection) => { collection.courierId = 'c3' })
+    const original = structuredClone(draft)
+
+    const next = await automaticallyAssignPhase(draft, 'DELIVERY', 'token')
+
+    expect(deliveryCounts(next)).toEqual([8, 1, 1])
+    assertComplete(next, 10, 3)
+    expect(calculateRoutingMatrix).not.toHaveBeenCalled()
+    expect(next.collections).toBe(draft.collections)
+    expect(draft).toEqual(original)
+  })
+
+  it('donne au moins un colis à chaque livreur quand il y a autant de colis que de livreurs', async () => {
+    const draft = withLoadShares(draftAt(sameDestination(3), 3), [98, 1, 1])
+
+    const next = await automaticallyAssignPhase(draft, 'DELIVERY', 'token')
+
+    expect(deliveryCounts(next)).toEqual([1, 1, 1])
+    assertComplete(next, 3, 3)
+  })
+
+  it('privilégie les deux parts les plus élevées quand trois livreurs se partagent seulement deux colis', async () => {
+    const draft = withLoadShares(draftAt(sameDestination(2), 3), [10, 20, 70])
+    draft.collections.forEach((collection) => { collection.courierId = 'c1' })
+
+    const next = await automaticallyAssignPhase(draft, 'DELIVERY', 'token')
+
+    expect(deliveryCounts(next)).toEqual([0, 1, 1])
+    assertComplete(next, 2, 2)
+    expect(next.deliveries.every((item) => draft.couriers.some((courier) => courier.courierId === item.courierId))).toBe(true)
+  })
+
+  it('attribue les groupes nord, sud et est aux parts 60/30/10 plutôt qu’au collecteur historique', async () => {
+    const north = { latitude: .1, longitude: 0 }, south = { latitude: -.1, longitude: 0 }
+    const east = { latitude: 0, longitude: .3 }
+    const draft = withLoadShares(draftAt([...sameDestination(6, north), ...sameDestination(3, south), east], 3), [60, 30, 10])
+    draft.collections.forEach((collection) => { collection.courierId = 'c3' })
+
+    const next = await automaticallyAssignPhase(draft, 'DELIVERY', 'token')
+
+    expect(deliveryCounts(next)).toEqual([6, 3, 1])
+    expect(assignmentIds(next, 'DELIVERY', 'c1').sort()).toEqual(['p1', 'p2', 'p3', 'p4', 'p5', 'p6'])
+    expect(assignmentIds(next, 'DELIVERY', 'c2').sort()).toEqual(['p7', 'p8', 'p9'])
+    expect(assignmentIds(next, 'DELIVERY', 'c3')).toEqual(['p10'])
+    assertComplete(next, 10, 3)
+    expect(next.collections).toBe(draft.collections)
+    expect(manualTransfers(next)).toHaveLength(9)
+  })
+
+  it('garde les grands groupes isolés cohérents plutôt que de traverser la ville pour imposer exactement les pourcentages', async () => {
+    const draft = withLoadShares(draftAt([
+      ...sameDestination(10, { latitude: .5, longitude: 0 }),
+      ...sameDestination(10, { latitude: -.5, longitude: 0 }),
+      ...sameDestination(10, { latitude: 0, longitude: .5 }),
+    ], 3), [80, 10, 10])
+
+    const next = await automaticallyAssignPhase(draft, 'DELIVERY', 'token')
+
+    expect(deliveryCounts(next)).toEqual([10, 10, 10])
+    for (const courier of next.couriers) {
+      const destinations = assignmentIds(next, 'DELIVERY', courier.courierId).map((id) => next.packages.find((pkg) => pkg.packageId === id)!.destination)
+      expect(new Set(destinations.map((point) => `${point.latitude},${point.longitude}`)).size).toBe(1)
+    }
+    assertComplete(next, 30, 3)
+  })
+
+  it.each([[99.98, .01, .01], [.01, 99.98, .01], [.01, .01, 99.98]])(
+    'ne laisse aucun livreur sans travail avec des parts très inégales (%j)',
+    async (first, second, third) => {
+      const draft = withLoadShares(draftAt(sameDestination(12), 3), [first, second, third])
+
+      const next = await automaticallyAssignPhase(draft, 'DELIVERY', 'token')
+
+      assertComplete(next, 12, 3)
+      expect(deliveryCounts(next).sort((a, b) => a - b)).toEqual([1, 1, 10])
+    },
+  )
+
+  it('conserve les dates, les parts, les récupérations et le détenteur déclaré tout en permettant les échanges', async () => {
+    const draft = withLoadShares(draftAt(sameDestination(10), 3), [80, 10, 10])
+    draft.packages.forEach((pkg) => { pkg.heldByCourierId = 'c3' })
+    const original = structuredClone(draft)
+
+    const next = await automaticallyAssignPhase(draft, 'DELIVERY', 'token')
+
+    expect(deliveryCounts(next)).toEqual([8, 1, 1])
+    expect(next.couriers).toBe(draft.couriers)
+    expect(next.packages).toBe(draft.packages)
+    expect(next.pickups).toBe(draft.pickups)
+    expect(next.collections).toBe(draft.collections)
+    expect(next.serviceDate).toBe(draft.serviceDate)
+    expect(next.hub).toBe(draft.hub)
+    expect(next.packages.every((pkg) => pkg.heldByCourierId === 'c3')).toBe(true)
+    expect(manualTransfers(next)).toHaveLength(9)
+    expect(draft).toEqual(original)
+  })
+
+  it.each([
+    { label: 'somme différente de 100', shares: [50, 30, 19] },
+    { label: 'part manquante', shares: [50, undefined, 50] },
+    { label: 'part nulle dans une configuration partielle', shares: [50, null, 50] },
+    { label: 'part négative', shares: [-1, 50, 51] },
+    { label: 'part égale à zéro', shares: [0, 50, 50] },
+    { label: 'plus de deux décimales', shares: [33.333, 33.333, 33.334] },
+    { label: 'part non numérique', shares: [Number.NaN, 50, 50] },
+    { label: 'part infinie', shares: [Number.POSITIVE_INFINITY, 50, 50] },
+  ])('refuse une $label avant tout appel routier et sans modifier le brouillon', async ({ shares }) => {
+    const draft = withLoadShares(draftAt(Array.from({ length: 10 }, (_, index) => ({ latitude: index * .01, longitude: 0 })), 3), shares)
+    draft.deliveries = draft.packages.map((pkg, order) => ({ packageId: pkg.packageId, courierId: 'c1', order }))
+    const original = structuredClone(draft)
+
+    await expect(automaticallyAssignPhase(draft, 'DELIVERY', 'token')).rejects.toThrow()
+
+    expect(calculateRoutingMatrix).not.toHaveBeenCalled()
+    expect(draft).toEqual(original)
+  })
+
+  it.each([undefined, null])('accepte les anciens brouillons dont toutes les parts valent %s et emploie tous les livreurs possibles', async (share) => {
+    const draft = withLoadShares(draftAt(sameDestination(9), 3), [share, share, share])
+
+    const next = await automaticallyAssignPhase(draft, 'DELIVERY', 'token')
+
+    expect(deliveryCounts(next)).toEqual([3, 3, 3])
+    assertComplete(next, 9, 3)
+    expect(next.couriers).toBe(draft.couriers)
   })
 
   it('respecte les distances orientées et choisit une route ouverte sans retour imposé', async () => {
