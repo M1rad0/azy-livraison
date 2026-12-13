@@ -29,7 +29,16 @@ public record ManualDispatchDraft(
     public record DraftCourier(
             UUID courierId, String name, String contact, VehicleType vehicleType,
             BigDecimal maxWeightKg, BigDecimal averageSpeedKmh,
-            OffsetDateTime departureAt, Location departure) { }
+            OffsetDateTime departureAt, Location departure, BigDecimal deliveryLoadPercent) {
+
+        /** Historical snapshots and callers omit load preferences: equal shares are implicit. */
+        public DraftCourier(UUID courierId, String name, String contact, VehicleType vehicleType,
+                BigDecimal maxWeightKg, BigDecimal averageSpeedKmh,
+                OffsetDateTime departureAt, Location departure) {
+            this(courierId, name, contact, vehicleType, maxWeightKg, averageSpeedKmh,
+                    departureAt, departure, null);
+        }
+    }
 
     public record Pickup(String id, Location location, List<UUID> packageIds) {
         public Pickup { packageIds = List.copyOf(packageIds); }

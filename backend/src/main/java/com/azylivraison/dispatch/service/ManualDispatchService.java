@@ -1,5 +1,6 @@
 package com.azylivraison.dispatch.service;
 
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Instant;
@@ -123,8 +124,9 @@ public class ManualDispatchService {
 
     private ManualDispatchDraft start(LocalDate date, Location hub, List<DraftCourier> couriers,
             UUID actor, String key, String hash, ManualDispatchDraft previous) {
+        List<DraftCourier> effectiveCouriers = previous == null ? equalDeliveryLoads(couriers) : couriers;
         List<DispatchSourcePackage> packages = source.findPending(date);
-        Set<UUID> selectedIds = couriers.stream().map(DraftCourier::courierId).collect(Collectors.toSet());
+        Set<UUID> selectedIds = effectiveCouriers.stream().map(DraftCourier::courierId).collect(Collectors.toSet());
         if (packages.stream().anyMatch(p -> p.heldByCourierId() != null && !selectedIds.contains(p.heldByCourierId()))) {
             throw new DispatchInputException("Ajoutez aux livreurs actifs chaque livreur qui détient déjà un colis.");
         }
@@ -132,14 +134,14 @@ public class ManualDispatchService {
         if (packages.isEmpty()) throw new DispatchInputException("Aucun colis normal n'est en attente pour cette date.");
         List<Pickup> pickups = groupedPickups(packages);
         ManualDispatchDraft draft = new ManualDispatchDraft(UUID.randomUUID(), date, 0, "DRAFT", Step.COLLECTION,
-                hub, couriers, packages, pickups, List.of(), List.of(), null);
+                hub, effectiveCouriers, packages, pickups, List.of(), List.of(), null);
         if (previous != null) {
             if (!packageIds(previous).equals(packageIds(draft))) {
                 throw new DispatchConflictException("La liste des colis a changé. Recommencez la préparation du dispatch.");
             }
             // Retain group IDs/layout, while keeping authorized commercial corrections.
             draft = new ManualDispatchDraft(draft.id(), date, 0, "DRAFT", Step.REVIEW,
-                    hub, couriers, currentDetails(previous).packages(), previous.pickups(), previous.collections(), previous.deliveries(), null);
+                    hub, effectiveCouriers, currentDetails(previous).packages(), previous.pickups(), previous.collections(), previous.deliveries(), null);
         }
         drafts.insert(draft, actor, key, hash);
         // Admissions for normal requests are closed, but independent express activity remains available.
@@ -280,6 +282,9 @@ public class ManualDispatchService {
                 throw new DispatchInputException("Un livreur est présent plusieurs fois.");
             }
         }
+        // Older clients submit departures without the additive preference field. They
+        // must not silently erase preferences already stored by a newer client.
+        boolean preserveLoads = submitted.stream().allMatch(c -> c.deliveryLoadPercent() == null);
         return draft.couriers().stream().map(saved -> {
             DraftCourier c = byId.get(saved.courierId());
             if (c == null) throw new DispatchInputException("Un livreur du brouillon est absent.");
@@ -288,8 +293,46 @@ public class ManualDispatchService {
                 throw new DispatchInputException("Le départ du livreur doit avoir lieu à la date d'activité.");
             }
             return new DraftCourier(saved.courierId(), saved.name(), saved.contact(), saved.vehicleType(),
-                    saved.maxWeightKg(), saved.averageSpeedKmh(), c.departureAt().atZoneSameInstant(ANTANANARIVO).toOffsetDateTime(), c.departure());
+                    saved.maxWeightKg(), saved.averageSpeedKmh(), c.departureAt().atZoneSameInstant(ANTANANARIVO).toOffsetDateTime(),
+                    c.departure(), preserveLoads ? saved.deliveryLoadPercent() : c.deliveryLoadPercent());
         }).toList();
+    }
+
+    /** Integer hundredths avoid 33.33 + 33.33 + 33.33 rounding below 100. */
+    static List<DraftCourier> equalDeliveryLoads(List<DraftCourier> couriers) {
+        if (couriers.isEmpty() || couriers.size() > 10_000) {
+            throw new DispatchInputException("Sélectionnez entre 1 et 10000 livreurs pour répartir la charge.");
+        }
+        int base = 10_000 / couriers.size(), remainder = 10_000 % couriers.size();
+        List<DraftCourier> result = new ArrayList<>();
+        for (int i = 0; i < couriers.size(); i++) {
+            DraftCourier c = couriers.get(i);
+            result.add(new DraftCourier(c.courierId(), c.name(), c.contact(), c.vehicleType(),
+                    c.maxWeightKg(), c.averageSpeedKmh(), c.departureAt(), c.departure(),
+                    BigDecimal.valueOf(base + (i < remainder ? 1 : 0), 2)));
+        }
+        return List.copyOf(result);
+    }
+
+    /** Preferences guide automatic proposals, never constrain manual assignments. */
+    static void validateDeliveryLoads(List<DraftCourier> couriers) {
+        long configured = couriers.stream().filter(c -> c.deliveryLoadPercent() != null).count();
+        if (configured == 0) return; // Legacy snapshots retain implicit equal shares.
+        if (configured != couriers.size()) {
+            throw new DispatchInputException("Indiquez une part de charge pour chaque livreur.");
+        }
+        BigDecimal total = BigDecimal.ZERO;
+        for (DraftCourier courier : couriers) {
+            BigDecimal share = courier.deliveryLoadPercent();
+            if (share.signum() <= 0 || share.compareTo(BigDecimal.valueOf(100)) > 0
+                    || share.stripTrailingZeros().scale() > 2) {
+                throw new DispatchInputException("La charge de chaque livreur doit être supérieure à 0 et au plus égale à 100 %, avec deux décimales maximum.");
+            }
+            total = total.add(share);
+        }
+        if (total.compareTo(BigDecimal.valueOf(100)) != 0) {
+            throw new DispatchInputException("La somme des charges des livreurs doit être égale à 100 %.");
+        }
     }
 
     static List<Pickup> groupedPickups(List<DispatchSourcePackage> packages) {
@@ -309,6 +352,7 @@ public class ManualDispatchService {
         if (draft.step() == null || draft.collections() == null || draft.deliveries() == null) {
             throw new DispatchInputException("La répartition est incomplète.");
         }
+        validateDeliveryLoads(draft.couriers());
         Set<UUID> couriers = draft.couriers().stream().map(DraftCourier::courierId).collect(Collectors.toSet());
         for (DispatchSourcePackage p : draft.packages()) {
             if (p.heldByCourierId() != null && !couriers.contains(p.heldByCourierId())) {
