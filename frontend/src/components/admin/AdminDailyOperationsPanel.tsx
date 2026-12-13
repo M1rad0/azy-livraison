@@ -51,7 +51,7 @@ import { ExistingPackageActions, type EditablePackageContext } from '../Existing
 import { AdminPackageOutcomeDialog, type PackageOutcomeInput } from './AdminPackageOutcomeDialog'
 import { AdminDeliveryFeeDialog, type DeliveryFeeInput } from './AdminDeliveryFeeDialog'
 import { AdminPickupDetailsDialog } from './AdminPickupDetailsDialog'
-import { errorMessage, formatAriary, formatDate, formatDateTime, formatTime, locationLabel } from './adminHelpers'
+import { errorMessage, formatAriary, formatDate, formatDateTime, formatTime } from './adminHelpers'
 import { dispatchPlace } from './manualDispatchPresentation'
 
 const OUTCOME_LABELS: Record<DeliveryPackageOutcome, string> = {
@@ -172,7 +172,9 @@ export function AdminDailyOperationsPanel({
         deliveryPackage.ownerDisplayName,
         deliveryPackage.recipientName,
         deliveryPackage.contact,
-        locationLabel(deliveryPackage.destination),
+        deliveryPackage.destination.label ?? '',
+        deliveryPackage.destination.query ?? '',
+        deliveryPackage.destination.destinationQuery ?? '',
         deliveryPackage.distributorCourierName ?? '',
         deliveryPackage.actualCourierName ?? '',
       ].some((value) => value.toLocaleLowerCase('fr').includes(normalized))

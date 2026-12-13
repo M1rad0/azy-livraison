@@ -146,6 +146,74 @@ describe('AdminDailyOperationsPanel', () => {
     vi.unstubAllGlobals()
   })
 
+  it.each([
+    { query: '  pOrTaIl Bl  ', description: 'le libellé personnalisé même avec une adresse enregistrée' },
+    { query: 'aNaLaMaNgA', description: 'la partie masquée de l’adresse complète' },
+    { query: 'hIsToRiQuE', description: 'l’adresse alternative destinationQuery même avec query renseigné' },
+  ])('recherche dans $description et rétablit les colis quand la recherche est effacée', async ({ query }) => {
+    const first: DailyOperationPackage = {
+      ...packageFixture,
+      destination: {
+        label: 'Portail bleu', query: 'Analakely, Antananarivo, Analamanga, Madagascar',
+        destinationQuery: 'Ambohimanarina, Antananarivo, secteur historique', latitude: -18.91, longitude: 47.52,
+      },
+    }
+    const second: DailyOperationPackage = {
+      ...packageFixture, packageId: 'package-2', sequenceNumber: 2, recipientName: 'Rabe',
+      destination: { label: 'Entrée rouge', query: 'Alasora, Avaradrano', latitude: -18.96, longitude: 47.57 },
+    }
+    const day: DailyOperation = {
+      ...dayFixture(first), packages: [first, second],
+      counts: { ...dayFixture(first).counts, total: 2, awaitingOutcome: 2 },
+      clients: [{ ...dayFixture(first).clients[0], packageCount: 2 }],
+    }
+    vi.stubGlobal('fetch', dayFetch(day))
+    render(<AdminDailyOperationsPanel accessToken="admin-token" date="2026-08-24" couriers={couriers} onDateChange={vi.fn()} onOpenDispatch={vi.fn()} onChanged={vi.fn()} />)
+
+    await screen.findByText('Rakoto')
+    expect(screen.getByText('Rabe')).toBeInTheDocument()
+    const search = screen.getByRole('searchbox', { name: 'Rechercher dans le compte rendu' })
+    fireEvent.change(search, { target: { value: query } })
+    expect(screen.getByText('Rakoto')).toBeInTheDocument()
+    expect(screen.queryByText('Rabe')).not.toBeInTheDocument()
+    expect(screen.getByText('1 résultat')).toBeInTheDocument()
+    expect(screen.queryByText(/Analamanga|historique/)).not.toBeInTheDocument()
+
+    fireEvent.change(search, { target: { value: '' } })
+    expect(screen.getByText('Rakoto')).toBeInTheDocument()
+    expect(screen.getByText('Rabe')).toBeInTheDocument()
+    expect(screen.getByText('2 résultats')).toBeInTheDocument()
+  })
+
+  it('combine la recherche par libellé avec le filtre d’état', async () => {
+    const awaiting: DailyOperationPackage = {
+      ...packageFixture,
+      destination: { label: 'Portail bleu', query: 'Analakely, Antananarivo', latitude: -18.91, longitude: 47.52 },
+    }
+    const delivered: DailyOperationPackage = {
+      ...packageFixture, packageId: 'package-2', sequenceNumber: 2, recipientName: 'Rabe',
+      destination: { label: 'Portail vert', query: 'Alasora, Avaradrano', latitude: -18.96, longitude: 47.57 },
+      finalOutcome: 'DELIVERED', finalState: true, actualCourierId: 'courier-1', actualCourierName: 'Hery',
+    }
+    const day: DailyOperation = {
+      ...dayFixture(awaiting), packages: [awaiting, delivered],
+      counts: { ...dayFixture(awaiting).counts, total: 2, finalized: 1, awaitingOutcome: 1, delivered: 1 },
+      clients: [{ ...dayFixture(awaiting).clients[0], packageCount: 2, finalizedCount: 1 }],
+    }
+    vi.stubGlobal('fetch', dayFetch(day))
+    render(<AdminDailyOperationsPanel accessToken="admin-token" date="2026-08-24" couriers={couriers} onDateChange={vi.fn()} onOpenDispatch={vi.fn()} onChanged={vi.fn()} />)
+
+    await screen.findByText('Rakoto')
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Rechercher dans le compte rendu' }), { target: { value: 'portail' } })
+    const status = screen.getByRole('combobox', { name: 'Filtrer par état' })
+    fireEvent.change(status, { target: { value: 'AWAITING' } })
+    expect(screen.getByText('Rakoto')).toBeInTheDocument()
+    expect(screen.queryByText('Rabe')).not.toBeInTheDocument()
+    fireEvent.change(status, { target: { value: 'DELIVERED' } })
+    expect(screen.queryByText('Rakoto')).not.toBeInTheDocument()
+    expect(screen.getByText('Rabe')).toBeInTheDocument()
+  })
+
   it('affiche le libellé et seulement deux éléments de position dans le compte rendu', async () => {
     vi.stubGlobal('fetch', dayFetch(dayFixture({ ...packageFixture,
       destination: { label: 'Portail bleu', query: 'Analakely, Antananarivo, Analamanga, Madagascar', latitude: -18.91, longitude: 47.52 },
