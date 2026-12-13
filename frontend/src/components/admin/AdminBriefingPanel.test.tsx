@@ -1,13 +1,13 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { getDispatchPlan, listAdminClients, type DispatchPlan, type DispatchPlanSummary } from '../../api/admin'
-import { getManualDraftForPlan, type ManualDispatchDraft } from '../../api/manualDispatch'
+import { getManualDraftForPlan, getManualDraftPendingReturns, type ManualDispatchDraft } from '../../api/manualDispatch'
 import { listCashBriefings, type CashBriefingBatch } from '../../api/cashBriefing'
 import { AdminBriefingPanel, DispatchBriefingView } from './AdminBriefingPanel'
 import { draftFixture } from './manualDispatch.fixtures'
 
 vi.mock('../../api/admin', async (importOriginal) => ({ ...await importOriginal<typeof import('../../api/admin')>(), getDispatchPlan: vi.fn(), listAdminClients: vi.fn() }))
-vi.mock('../../api/manualDispatch', async (importOriginal) => ({ ...await importOriginal<typeof import('../../api/manualDispatch')>(), getManualDraftForPlan: vi.fn() }))
+vi.mock('../../api/manualDispatch', async (importOriginal) => ({ ...await importOriginal<typeof import('../../api/manualDispatch')>(), getManualDraftForPlan: vi.fn(), getManualDraftPendingReturns: vi.fn() }))
 vi.mock('../../api/cashBriefing', async (importOriginal) => ({ ...await importOriginal<typeof import('../../api/cashBriefing')>(), listCashBriefings: vi.fn() }))
 
 function finalized(): ManualDispatchDraft {
@@ -39,10 +39,52 @@ describe('Briefing dispatch views and text', () => {
   beforeEach(() => {
     vi.mocked(getDispatchPlan).mockResolvedValue({ plan: summary(), packages: [] })
     vi.mocked(getManualDraftForPlan).mockResolvedValue(finalized())
+    vi.mocked(getManualDraftPendingReturns).mockResolvedValue([])
     vi.mocked(listAdminClients).mockResolvedValue([])
     vi.mocked(listCashBriefings).mockResolvedValue([])
   })
   afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.clearAllMocks(); vi.unstubAllGlobals() })
+
+  it('charge les retours du détenteur et les retire du briefing dès qu’ils ont changé', async () => {
+    const draft = finalized()
+    const item = { packageId: 'old-return', holderCourierId: 'c1', holderCourierName: 'Baptiste', ownerAccountId: 'seller',
+      sellerName: 'Vendeur Soa', sellerContact: '0381415216', recipientName: 'Miora', contact: '0340000000',
+      pickup: { ...draft.packages[0].pickup, label: 'Dépôt Soa' },
+      destination: { ...draft.packages[0].destination, label: 'Portail bleu' } }
+    vi.mocked(getManualDraftPendingReturns).mockResolvedValue([item])
+    panel()
+    expect(await screen.findByRole('region', { name: 'Colis à retourner' })).toHaveTextContent('Ramener le colis : Portail bleu')
+    expect(getManualDraftPendingReturns).toHaveBeenCalledWith(draft.id, 'token', expect.any(AbortSignal))
+    fireEvent.click(messageButton())
+    await screen.findByRole('dialog')
+    expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toContain('retourner au point de récupération Dépôt Soa — client : Vendeur Soa')
+    fireEvent.click(screen.getByRole('button', { name: 'Fermer le briefing texte' }))
+    vi.mocked(getManualDraftPendingReturns).mockResolvedValue([])
+    fireEvent.click(screen.getByRole('button', { name: 'Générer le briefing' }))
+    expect(await screen.findByText(/Les informations des colis ont changé/)).toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Générer le briefing' }))
+    await screen.findByRole('dialog')
+    expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).not.toContain('Colis à retourner :')
+  })
+
+  it('ne propose pas de texte incomplet lorsque les retours ne peuvent pas être vérifiés', async () => {
+    vi.mocked(getManualDraftPendingReturns).mockRejectedValue(new Error('Service indisponible'))
+    panel()
+    expect(await screen.findByRole('alert')).toHaveTextContent('Retours à vérifier')
+    fireEvent.click(screen.getByRole('button', { name: 'Par livreur' }))
+    expect(screen.queryByRole('button', { name: 'Générer le briefing' })).not.toBeInTheDocument()
+    expect(screen.getByRole('region', { name: 'Colis à livrer' })).toBeInTheDocument()
+  })
+
+  it('affiche les consignes de récupération et le commentaire de livraison séparément', () => {
+    const draft = finalized()
+    draft.packages = draft.packages.map((item) => ({ ...item, pickupTime: '07:45:00', pickupContact: '0381415216',
+      pickupNote: 'Entrée côté cour.', deliveryComment: 'Appeler avant de sonner.' }))
+    render(<DispatchBriefingView draft={draft} />)
+    expect(screen.getByRole('region', { name: 'Récupérations' })).toHaveTextContent('Heure indicative : 07:45 · Contact : 0381415216 · Entrée côté cour.')
+    expect(screen.getByRole('region', { name: 'Colis à livrer' })).toHaveTextContent('Commentaire : Appeler avant de sonner.')
+  })
 
   it('shows money handovers to both couriers and invalidates messages when their instructions change', () => {
     const batch = payoutBatch()
@@ -181,7 +223,7 @@ describe('Briefing dispatch views and text', () => {
     fireEvent.click(messageButton())
     await screen.findByRole('textbox')
     fireEvent.click(screen.getByRole('button', { name: 'Copier le texte' }))
-    expect(await screen.findByText(/Les caisses ou la proposition ont changé/)).toBeInTheDocument()
+    expect(await screen.findByText(/Le briefing a changé ou ne peut pas être vérifié/)).toBeInTheDocument()
     expect(writeText).not.toHaveBeenCalled()
   })
 
@@ -451,7 +493,8 @@ describe('Briefing dispatch views and text', () => {
     const text = (await screen.findByRole('textbox')) as HTMLTextAreaElement
     expect(text.value).toContain('Versements à faire :\n- Vendeur Soa — MVola : 034 99 999 99 — Titulaire : Soa Rakoto — 25000 Ar')
     fireEvent.click(screen.getByRole('tab', { name: 'Malagasy' }))
-    expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toContain('Vola halefa :')
+    expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toContain('Vola atao versement :')
+    expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).not.toMatch(/Vola halefa|Vola alefa/)
   })
 
   it('limits individual payout lists to this courier and excludes already confirmed transfers', () => {

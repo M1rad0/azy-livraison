@@ -15,6 +15,62 @@ function allocatedFixture(): ManualDispatchDraft {
 }
 
 describe('dispatch briefing model', () => {
+  it('ne remet jamais les retours courants ou déjà terminés dans les livraisons et échanges', () => {
+    const draft = allocatedFixture()
+    draft.packages = draft.packages.map((item) => ({ ...item, finalOutcome: 'RETURN_TO_SENDER' }))
+    const model = buildDispatchBriefing(draft)
+    expect(model.warnings).toEqual([])
+    expect(model.transfers).toEqual([])
+    for (const courier of model.couriers) {
+      expect(courier.pickups).toEqual([])
+      expect(courier.deliveries).toEqual([])
+      expect(courier.give).toEqual([])
+      expect(courier.take).toEqual([])
+    }
+  })
+  it('rappelle au détenteur de ramener le colis sans réinventer une récupération vendeur', () => {
+    const draft = allocatedFixture()
+    draft.packages = draft.packages.map((item) => item.packageId === 'p1' ? { ...item, heldByCourierId: 'c1',
+      destination: { ...item.destination, label: 'Portail bleu', query: 'Adresse détaillée, Tana, Madagascar' },
+      deliveryComment: 'Appeler avant de sonner.' } : item)
+    const model = buildDispatchBriefing(draft)
+    const giver = model.couriers.find((item) => item.courier.courierId === 'c1')!
+    const receiver = model.couriers.find((item) => item.courier.courierId === 'c3')!
+    expect(giver.pickups.flatMap((item) => item.packages).some((item) => item.packageId === 'p1')).toBe(false)
+    expect(generateCourierBriefing(giver, draft.serviceDate)).toContain('Ramener le colis : Portail bleu')
+    const text = generateCourierBriefing(receiver, draft.serviceDate)
+    expect(receiver.deliveries.some((item) => item.packageId === 'p1')).toBe(true)
+    expect(text).toContain('Prendre chez Baptiste')
+    expect(text).toContain('Commentaire : Appeler avant de sonner.')
+    expect(text).not.toContain('Adresse détaillée')
+    expect(text).not.toContain('Ramener le colis')
+  })
+
+  it('utilise le contact de récupération, son heure indicative et sa note sans les confondre avec le commentaire colis', () => {
+    const draft = allocatedFixture()
+    draft.packages = draft.packages.map((item) => ({ ...item, pickupTime: '07:45:00', pickupContact: '0381415216', pickupNote: 'Entrée côté cour.' }))
+    const courier = buildDispatchBriefing(draft).couriers[0]
+    const text = generateCourierBriefing(courier, draft.serviceDate, { [draft.packages[0].ownerAccountId]: '0340000000' })
+    expect(text).toContain('contact vendeur : 0381415216')
+    expect(text).not.toContain('0340000000')
+    expect(text).toContain('Heure indicative : 07:45')
+    expect(text).toContain('Note : Entrée côté cour.')
+  })
+
+  it('sépare les retours des livraisons et nomme le vendeur avec des libellés seulement en FR et MG', () => {
+    const draft = allocatedFixture()
+    const courier = buildDispatchBriefing(draft).couriers[0]
+    const returns = [{ packageId: 'old-return', holderCourierId: 'c1', ownerAccountId: 's1', sellerName: 'Boutique Soa', sellerContact: '0381415216',
+      pickup: { ...draft.packages[0].pickup, label: 'Dépôt Soa', query: 'Adresse trop longue, Madagascar' },
+      destination: { ...draft.packages[0].destination, label: 'Portail bleu' } }]
+    const fr = generateCourierBriefing(courier, draft.serviceDate, undefined, 'fr', [], [], returns)
+    expect(fr).toContain('Colis à retourner :\n- Ramener le colis : Portail bleu — retourner au point de récupération Dépôt Soa — client : Boutique Soa — contact : 0381415216')
+    expect(fr.split('Colis à retourner :')[0]).not.toContain('Portail bleu')
+    expect(fr).not.toContain('Adresse trop longue')
+    expect(generateCourierBriefing(courier, draft.serviceDate, undefined, 'mg', [], [], returns)).toContain('Entana haverina :')
+    expect(generateCourierBriefing(buildDispatchBriefing(draft).couriers[1], draft.serviceDate, undefined, 'fr', [], [], returns)).not.toContain('Colis à retourner :')
+  })
+
   it('briefs giver and receiver in both languages before the unique seller payment', () => {
     const draft = allocatedFixture()
     const [baptiste, jean, marie] = buildDispatchBriefing(draft).couriers
@@ -49,7 +105,8 @@ describe('dispatch briefing model', () => {
     const fr = generateCourierBriefing(courier, draft.serviceDate, undefined, 'fr', payouts)
     const mg = generateCourierBriefing(courier, draft.serviceDate, undefined, 'mg', payouts)
     expect(fr).toContain('Versements à faire :')
-    expect(mg).toContain('Vola halefa :')
+    expect(mg).toContain('Vola atao versement :')
+    expect(mg).not.toMatch(/Vola halefa|Vola alefa/)
     for (const text of [fr, mg]) {
       expect(text).toContain('Vendeur Soa — MVola : 034 11 111 11')
       expect(text).toContain('Soa Rakoto — 25000 Ar')
@@ -79,7 +136,7 @@ describe('dispatch briefing model', () => {
     const draft = allocatedFixture()
     const courier = buildDispatchBriefing(draft).couriers[0]
     expect(generateCourierBriefing(courier, draft.serviceDate)).not.toContain('Versements à faire')
-    expect(generateCourierBriefing(courier, draft.serviceDate, undefined, 'mg')).not.toContain('Vola halefa')
+    expect(generateCourierBriefing(courier, draft.serviceDate, undefined, 'mg')).not.toContain('Vola atao versement')
   })
   it('handles collecting-only, delivering-only and mixed couriers without inventing routes', () => {
     const result = buildDispatchBriefing(allocatedFixture())
@@ -181,12 +238,12 @@ describe('dispatch briefing model', () => {
       ...draft.packages[0], recipientName: '  Lova\n Rakoto ', contact: ' 034 11\n222 33 ',
       destination: { label: 'Pharmacie du coin', destinationQuery: 'Analakely, Antananarivo, Analamanga, Madagascar', latitude: -18.91, longitude: 47.52 },
       desiredDeliveryTime: '08:30:00', desiredDeliveryEndTime: '11:45:00', deliveryTimePreference: 'CUSTOM',
-      pricingSnapshot: { deliveryFeeAriary: 3500 }, effectiveWeightKg: 92,
+      pricingSnapshot: { deliveryFeeAriary: 3500 }, effectiveWeightKg: 92, deliveryComment: 'Portail bleu.',
     }
     draft.packages[2].deliveryTimePreference = 'MORNING'
     const text = generateCourierBriefing(buildDispatchBriefing(draft).couriers[2], '2026-11-15')
     expect(text).toContain('Briefing du 15/11/2026 — Marie')
-    expect(text).toContain('Pharmacie du coin — contact : 034 11 222 33 — coût du colis : 1500 Ar — frais de livraison : 3500 Ar — total avec frais de livraison : 5000 Ar — créneau : 08:30–11:45')
+    expect(text).toContain('Pharmacie du coin — contact : 034 11 222 33 — créneau : 08:30–11:45 — Commentaire : Portail bleu.\n   Prix : 1500 Ar · Frais : 3500 Ar · Total à récupérer : 5000 Ar')
     expect(text).toContain('créneau : Matin')
     expect(text).not.toMatch(/Lova|Rakoto|Boutique|Destinataire|Analamanga|Madagascar|SECRET MEETING PLACE|p1|c1|92|latitude|longitude/)
     expect(text.indexOf('Récupérations :')).toBeLessThan(text.indexOf('Échanges :'))
@@ -215,12 +272,14 @@ describe('dispatch briefing model', () => {
     const messages = buildDispatchBriefing(draft).couriers.map((courier) => generateCourierBriefing(courier, draft.serviceDate, undefined, language))
     const deliveryHeading = language === 'fr' ? '\n\nTa liste finale de colis :' : '\n\nIreto avy ny livraisons ataonao :'
     const final = messages[2].split(deliveryHeading)[1]
-    expect(final).toContain(language === 'fr'
-      ? 'coût du colis : 9000 Ar — frais de livraison : 3000 Ar — total avec frais de livraison : 12000 Ar'
-      : "vidin'ny entana : 9000 Ar — frais de livraison : 3000 Ar — totaly misy frais de livraison : 12000 Ar")
+    const financialLine = '   Prix : 9000 Ar · Frais : 3000 Ar · Total à récupérer : 12000 Ar'
+    expect(final).toContain(`\n${financialLine}`)
+    expect(final.split('\n').filter((line) => line === financialLine)).toHaveLength(1)
+    expect(final.split('\n').find((line) => line.includes('Destination 1'))).not.toMatch(/Prix|Frais|Total/)
+    expect(final).not.toMatch(/coût du colis|vidin'ny entana|frais de livraison|total avec frais|totaly misy/)
     for (const message of messages) {
       const beforeDeliveries = message.split(deliveryHeading)[0]
-      expect(beforeDeliveries).not.toMatch(/9000|3000|12000|coût du colis|vidin'ny entana|total avec|totaly misy/)
+      expect(beforeDeliveries).not.toMatch(/9000|3000|12000|Prix :|Frais :|Total à récupérer :/)
     }
     expect(final).not.toContain('15000 Ar')
     expect(draft).toEqual(unchanged)
@@ -233,9 +292,7 @@ describe('dispatch briefing model', () => {
       pricingSnapshot: { deliveryFeeAriary: 3000 }, mobileMoneyPaid: true, collectDeliveryFeeFromSeller: true,
     }
     const message = generateCourierBriefing(buildDispatchBriefing(draft).couriers[2], draft.serviceDate, undefined, language)
-    expect(message).toContain(language === 'fr'
-      ? 'coût du colis : 12000 Ar — frais de livraison : 0 Ar — total avec frais de livraison : 12000 Ar'
-      : "vidin'ny entana : 12000 Ar — frais de livraison : 0 Ar — totaly misy frais de livraison : 12000 Ar")
+    expect(message).toContain('\n   Prix : 12000 Ar · Frais : 0 Ar · Total à récupérer : 12000 Ar')
     expect(message).not.toContain('9000 Ar')
     expect(message).not.toContain('3000 Ar')
   })
@@ -246,8 +303,8 @@ describe('dispatch briefing model', () => {
       draft.packages[0] = { ...draft.packages[0], pricingSnapshot }
       const message = generateCourierBriefing(buildDispatchBriefing(draft).couriers[2], draft.serviceDate, undefined, language)
       expect(message).toContain(language === 'fr'
-        ? 'coût du colis : indisponible — frais de livraison : indisponible — total avec frais de livraison : 5000 Ar'
-        : "vidin'ny entana : tsy voatondro — frais de livraison : tsy voatondro — totaly misy frais de livraison : 5000 Ar")
+        ? '\n   Prix : indisponible · Frais : indisponible · Total à récupérer : 5000 Ar'
+        : '\n   Prix : tsy voatondro · Frais : tsy voatondro · Total à récupérer : 5000 Ar')
       expect(message).not.toMatch(/NaN|undefined|null/)
     }
   })
@@ -258,7 +315,7 @@ describe('dispatch briefing model', () => {
       ...draft.packages[0], amountToCollectAriary: 500, pricingSnapshot: { deliveryFeeAriary: 1000 },
     }
     const message = generateCourierBriefing(buildDispatchBriefing(draft).couriers[2], draft.serviceDate)
-    expect(message).toContain('coût du colis : -500 Ar — frais de livraison : 1000 Ar — total avec frais de livraison : 500 Ar')
+    expect(message).toContain('\n   Prix : -500 Ar · Frais : 1000 Ar · Total à récupérer : 500 Ar')
   })
 
   it('adds each seller contact only once per pickup even when several parcels belong to that account', () => {
@@ -316,8 +373,8 @@ describe('dispatch briefing model', () => {
     expect(exchanges).toContain('- Gare routière — contact : 034 11 111 11')
     expect(exchanges).toContain('- Gare routière — contact : 034 22 222 22')
     const final = deliveryText.split('\n\nTa liste finale de colis :')[1]
-    expect(final).toContain('1. Gare routière — contact : 034 11 111 11 — coût du colis : 4000 Ar — frais de livraison : 1000 Ar — total avec frais de livraison : 5000 Ar')
-    expect(final).toContain('2. Gare routière — contact : 034 22 222 22 — coût du colis : 4000 Ar — frais de livraison : 1000 Ar — total avec frais de livraison : 5000 Ar')
+    expect(final).toContain('1. Gare routière — contact : 034 11 111 11\n   Prix : 4000 Ar · Frais : 1000 Ar · Total à récupérer : 5000 Ar')
+    expect(final).toContain('2. Gare routière — contact : 034 22 222 22\n   Prix : 4000 Ar · Frais : 1000 Ar · Total à récupérer : 5000 Ar')
     expect(deliveryText.split('\n\nÉchanges :')[1]).not.toMatch(/Boutique|Destinataire|Analamanga|Madagascar/)
     expect(final.match(/034 11 111 11/g)).toHaveLength(1)
     expect(final.match(/034 22 222 22/g)).toHaveLength(1)
@@ -330,7 +387,7 @@ describe('dispatch briefing model', () => {
     const exchangeText = generateCourierBriefing(couriers[0], draft.serviceDate).split('\n\nÉchanges :')[1]
     expect(exchangeText).toContain('Destination 1 — contact non renseigné')
     const finalText = generateCourierBriefing(couriers[2], draft.serviceDate).split('\n\nTa liste finale de colis :')[1]
-    expect(finalText).toContain('Destination 1 — contact non renseigné — coût du colis : 4000 Ar — frais de livraison : 1000 Ar — total avec frais de livraison : 5000 Ar')
+    expect(finalText).toContain('Destination 1 — contact non renseigné\n   Prix : 4000 Ar · Frais : 1000 Ar · Total à récupérer : 5000 Ar')
     expect(finalText).not.toContain('Destinataire 1')
   })
 
@@ -352,7 +409,8 @@ describe('dispatch briefing model', () => {
       '- Destination 2 — contact : 034',
       '',
       'Ta liste finale de colis :',
-      '1. Destination 2 — contact : 034 — coût du colis : 4000 Ar — frais de livraison : 1000 Ar — total avec frais de livraison : 5000 Ar',
+      '1. Destination 2 — contact : 034',
+      '   Prix : 4000 Ar · Frais : 1000 Ar · Total à récupérer : 5000 Ar',
     ].join('\n')
     expect(generateCourierBriefing(courier, '2026-11-15', sellerContacts)).toBe(expected)
     expect(generateCourierBriefing(courier, '2026-11-15', sellerContacts, 'fr')).toBe(expected)
@@ -374,7 +432,7 @@ describe('dispatch briefing model', () => {
     expect(malagasy).toContain("Fifanakalozana entana :\nMiona amin'i Marie sy Baptiste.")
     expect(malagasy).toContain("Omena an'i Marie :\n- Destination 3 — laharana : 034")
     expect(malagasy).toContain("Alaina any amin'i Baptiste :\n- Gare routière — laharana : 034 22 222 22")
-    expect(malagasy).toContain("Ireto avy ny livraisons ataonao :\n1. Gare routière — laharana : 034 22 222 22 — vidin'ny entana : 4000 Ar — frais de livraison : 1000 Ar — totaly misy frais de livraison : 5000 Ar — fotoana : 08:30–10:45")
+    expect(malagasy).toContain('Ireto avy ny livraisons ataonao :\n1. Gare routière — laharana : 034 22 222 22 — fotoana : 08:30–10:45\n   Prix : 4000 Ar · Frais : 1000 Ar · Total à récupérer : 5000 Ar')
     expect(malagasy.split('\n\nFifanakalozana entana :')[1]).not.toMatch(/Boutique|Destinataire|Analamanga|Madagascar/)
     expect(malagasy).not.toMatch(/Récupérations :|Échanges :|Rencontre avec|Donner à|Prendre chez|Ta liste finale/)
     expect(generateCourierBriefing(courier, '2026-11-15', contacts, 'fr')).toBe(french)
@@ -393,9 +451,9 @@ describe('dispatch briefing model', () => {
     draft.deliveries = draft.packages.map((item, index) => ({ packageId: item.packageId, courierId: 'c2', order: index }))
     const courier = buildDispatchBriefing(draft).couriers[1]
     const malagasy = generateCourierBriefing(courier, draft.serviceDate, undefined, 'mg')
-    expect(malagasy).toContain("Matin Soir (lendemain) — laharana : 034 — vidin'ny entana : 4000 Ar — frais de livraison : 1000 Ar — totaly misy frais de livraison : 5000 Ar — fotoana : Maraina")
+    expect(malagasy).toContain('Matin Soir (lendemain) — laharana : 034 — fotoana : Maraina\n   Prix : 4000 Ar · Frais : 1000 Ar · Total à récupérer : 5000 Ar')
     expect(malagasy).toContain('fotoana : Hariva')
-    expect(malagasy).toContain("vidin'ny entana : 14300 Ar — frais de livraison : 1000 Ar — totaly misy frais de livraison : 15300 Ar — fotoana : 23:30–01:15 (ny ampitso)")
+    expect(malagasy).toContain('fotoana : 23:30–01:15 (ny ampitso)\n   Prix : 14300 Ar · Frais : 1000 Ar · Total à récupérer : 15300 Ar')
     const french = generateCourierBriefing(courier, draft.serviceDate)
     expect(french).toContain('créneau : Matin')
     expect(french).toContain('créneau : Soir')
@@ -413,7 +471,7 @@ describe('dispatch briefing model', () => {
     const courier = buildDispatchBriefing(draft).couriers[0]
     const missing = generateCourierBriefing(courier, draft.serviceDate, { client: null }, 'mg')
     expect(missing).toContain("Mpivarotra tsy voatondro — laharan'ny mpivarotra tsy voatondro")
-    expect(missing).toContain("Destination 1 — laharana tsy voatondro — vidin'ny entana : 4000 Ar — frais de livraison : 1000 Ar — totaly misy frais de livraison : 5000 Ar")
+    expect(missing).toContain('Destination 1 — laharana tsy voatondro\n   Prix : 4000 Ar · Frais : 1000 Ar · Total à récupérer : 5000 Ar')
     const unavailable = generateCourierBriefing(courier, draft.serviceDate, {}, 'mg')
     expect(unavailable).toContain("laharan'ny mpivarotra tsy azo alaina")
     expect(unavailable).not.toContain('contact non renseigné')

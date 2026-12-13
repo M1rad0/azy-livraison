@@ -75,6 +75,8 @@ public class DailyWorkflowRepository {
                        dr.requested_date,
                        dr.pickup_label, dr.pickup_query,
                        dr.pickup_latitude, dr.pickup_longitude,
+                       dr.pickup_time, COALESCE(NULLIF(dr.pickup_contact, ''), account.phone) AS pickup_contact,
+                       dr.pickup_note, p.delivery_comment,
                        p.sequence_number, p.recipient_name, p.faritra,
                        p.destination_label, p.destination_query,
                        p.destination_latitude, p.destination_longitude,
@@ -223,6 +225,10 @@ public class DailyWorkflowRepository {
             UUID holder, SettingsSnapshot settings, UUID actor, Instant now) {
         jdbcTemplate.update("UPDATE delivery_package SET held_by_courier_id = ? WHERE id = ?", holder, created.packageId());
         if (details != null) {
+            if (details.manualDeliveryFeeAriary() != null || details.manualDeliveryFeeReason() != null
+                    || Boolean.TRUE.equals(details.clearManualDeliveryFee()))
+                throw new com.azylivraison.dailyworkflow.service.DailyWorkflowInputException(
+                        "Modifiez le tarif après la reprogrammation.");
             DeliveryTimeWindow window = DeliveryTimeWindow.normalize(details.desiredDeliveryTime(),
                     details.desiredDeliveryEndTime(), details.deliveryTimePreference());
             jdbcTemplate.update("""
@@ -230,7 +236,7 @@ public class DailyWorkflowRepository {
                         destination_label = ?, destination_query = ?, destination_latitude = ?, destination_longitude = ?,
                         contact = ?, amount_to_collect_ariary = ?, mobile_money_paid = ?,
                         desired_delivery_time = ?, desired_delivery_end_time = ?, delivery_time_preference = ?,
-                        effective_weight_kg = ?, weight_source = ?, collect_delivery_fee_from_seller = ?
+                        effective_weight_kg = ?, weight_source = ?, collect_delivery_fee_from_seller = ?, delivery_comment = ?
                     WHERE id = ?
                     """, details.recipientName().trim(), details.faritra(), details.destination().label().trim(),
                     details.destination().query() == null ? null : details.destination().query().trim(),
@@ -238,7 +244,7 @@ public class DailyWorkflowRepository {
                     details.amountToCollectAriary(), details.mobileMoneyPaid(), window.start(), window.end(), window.preference().name(),
                     details.weightKg() == null ? settings.defaultPackageWeightKg() : details.weightKg(),
                     details.weightKg() == null ? PackageWeightSource.DEFAULT_SETTING.name() : PackageWeightSource.PROVIDED.name(),
-                    details.collectDeliveryFeeFromSeller(), created.packageId());
+                    details.collectDeliveryFeeFromSeller(), details.deliveryComment(), created.packageId());
         }
         if (details != null || holder != null) {
             jdbcTemplate.update("""
@@ -645,6 +651,15 @@ public class DailyWorkflowRepository {
                 source.effectiveWeightKg(), source.weightSource().name(),
                 source.packageId(), timestamp(source.priorityAt()), timestamp(now), timestamp(now), source.packageId());
         jdbcTemplate.update("""
+                UPDATE delivery_request SET pickup_time = (SELECT pickup_time FROM delivery_request WHERE id = ?),
+                    pickup_contact = (SELECT pickup_contact FROM delivery_request WHERE id = ?),
+                    pickup_note = (SELECT pickup_note FROM delivery_request WHERE id = ?) WHERE id = ?
+                """, source.deliveryRequestId(), source.deliveryRequestId(), source.deliveryRequestId(), requestId);
+        jdbcTemplate.update("""
+                UPDATE delivery_package SET delivery_comment = (SELECT delivery_comment FROM delivery_package WHERE id = ?)
+                WHERE id = ?
+                """, source.packageId(), packageId);
+        jdbcTemplate.update("""
                 INSERT INTO delivery_event (
                     id, delivery_request_id, delivery_package_id, event_type,
                     from_status, to_status, actor_account_id, payload_json, created_at
@@ -780,7 +795,9 @@ public class DailyWorkflowRepository {
                 resultSet.getLong("version"),
                 resultSet.getObject("desired_delivery_time", LocalTime.class),
                 resultSet.getObject("desired_delivery_end_time", LocalTime.class),
-                DeliveryTimePreference.valueOf(resultSet.getString("delivery_time_preference")));
+                DeliveryTimePreference.valueOf(resultSet.getString("delivery_time_preference")),
+                resultSet.getObject("pickup_time", LocalTime.class), resultSet.getString("pickup_contact"),
+                resultSet.getString("pickup_note"), resultSet.getString("delivery_comment"));
     }
 
     private PackageForUpdate mapPackageForUpdate(ResultSet resultSet) throws SQLException {

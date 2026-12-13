@@ -2,12 +2,12 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNod
 import { createPortal } from 'react-dom'
 import { ArrowRight, ArrowRightLeft, Banknote, Bike, CalendarDays, Check, ChevronLeft, ChevronRight, Copy, List, LoaderCircle, MapPin, MessageSquareText, PackageCheck, Phone, RefreshCw, TriangleAlert, Warehouse, X } from 'lucide-react'
 import { getDispatchPlan, listAdminClients, type DispatchPlanSummary } from '../../api/admin'
-import { getManualDraftForPlan, type ManualDispatchDraft, type ManualPackage } from '../../api/manualDispatch'
+import { getManualDraftForPlan, getManualDraftPendingReturns, type ManualDispatchDraft, type ManualPackage } from '../../api/manualDispatch'
 import { listCashBriefings, type CashBriefingBatch, type CashBriefingCourierTransfer, type CashBriefingTransfer } from '../../api/cashBriefing'
 import { formatOneHourWindow } from '../../deliveryWindows'
 import { Button } from '../Button'
 import { CourierCombobox } from './CourierCombobox'
-import { buildDispatchBriefing, generateCourierBriefing, type BriefingLanguage, type BriefingPickup, type CourierBriefing } from './dispatchBriefing'
+import { buildDispatchBriefing, generateCourierBriefing, type BriefingLanguage, type BriefingPickup, type BriefingReturn, type CourierBriefing } from './dispatchBriefing'
 import { manualDispatchCourierColor } from './manualDispatchGeography'
 import { dispatchPlace, dispatchPlaceText } from './manualDispatchPresentation'
 import { errorMessage, formatAriary, formatDate, formatTime } from './adminHelpers'
@@ -41,6 +41,8 @@ function PackageList({ packages, financial = false }: { packages: ManualPackage[
         <span className="briefing-order">{index + 1}</span>
         <div className="briefing-package-info"><strong>{item.recipientName}</strong><span>{place.title}</span>{place.address && <small>{place.address}</small>}<small>{item.serviceClientName}{item.faritra ? ' · Faritra' : ''}</small>
           {financial && <div className="briefing-package-contact">{item.contact && <span><Phone aria-hidden="true" />{item.contact}</span>}{window && <span>{window}</span>}</div>}
+          {financial && item.heldByCourierId && <small>Colis déjà chez un livreur — à ramener pour la tournée.</small>}
+          {financial && item.deliveryComment && <small>Commentaire : {item.deliveryComment}</small>}
         </div>
         {financial && <div className="briefing-package-amount"><strong>{formatAriary(item.amountToCollectAriary)}</strong><small>À encaisser</small>{item.mobileMoneyPaid && <small>Mobile Money signalé</small>}</div>}
       </li>
@@ -54,10 +56,24 @@ function PickupList({ pickups }: { pickups: BriefingPickup[] }) {
     return <li key={pickup.id}><span className="briefing-order">{index + 1}</span><div>
       <strong>{place.title}</strong>{place.address && <span>{place.address}</span>}
       <small>{clients.join(' · ')} · {packages.length} colis</small>
+      {[...new Map(packages.map((item) => [`${item.deliveryRequestId}:${item.ownerAccountId}`, item])).values()].map((item) =>
+        (item.pickupTime || item.pickupContact || item.pickupNote) && <small key={`${item.deliveryRequestId}:${item.ownerAccountId}`}>
+          {[clients.length > 1 ? item.serviceClientName : '', item.pickupTime ? `Heure indicative : ${item.pickupTime.slice(0, 5)}` : '', item.pickupContact ? `Contact : ${item.pickupContact}` : '', item.pickupNote].filter(Boolean).join(' · ')}
+        </small>)}
       {packages.some((item) => item.collectDeliveryFeeFromSeller) && <small>Frais de livraison à récupérer chez le vendeur : {packages.filter((item) => item.collectDeliveryFeeFromSeller).map((item) => item.destination?.label?.trim() || 'Lieu non renseigné').join(' · ')}</small>}
       <details><summary>Voir les colis à récupérer</summary><ul>{packages.map((item) => <li key={item.packageId}>{item.recipientName} — {dispatchPlaceText(item.destination)}</li>)}</ul></details>
     </div></li>
   })}</ol>
+}
+
+function PendingReturnList({ items }: { items: ReadonlyArray<BriefingReturn> }) {
+  return <ul className="briefing-payouts">{items.map((item) => {
+    const pickup = dispatchPlace(item.pickup)
+    return <li key={item.packageId}><div><strong>Ramener le colis : {dispatchPlace(item.destination).title}</strong>
+      <span>Retourner au point de récupération : {pickup.title}</span>{pickup.address && <small>{pickup.address}</small>}
+      <span>Client : {item.sellerName}{item.sellerContact ? ` · ${item.sellerContact}` : ''}</span>
+    </div></li>
+  })}</ul>
 }
 
 function CourierHeading({ briefing }: { briefing: CourierBriefing }) {
@@ -151,7 +167,7 @@ function BriefingTextDialog({ courierName, text, language, onLanguageChange, onC
     if (beforeCopy) {
       let valid = false
       try { valid = await beforeCopy() } catch { /* Never fall back to copying an unverified cash instruction. */ }
-      if (!valid) { setCopyMessage('Les caisses ou la proposition ont changé. Fermez puis actualisez le briefing.'); setCopying(false); return }
+      if (!valid) { setCopyMessage('Le briefing a changé ou ne peut pas être vérifié. Fermez puis actualisez-le.'); setCopying(false); return }
     }
     if (!textareaRef.current || currentLanguage.current !== language) { setCopying(false); return }
     try {
@@ -192,12 +208,13 @@ function BriefingTextDialog({ courierName, text, language, onLanguageChange, onC
 }
 
 /** Also reused for the read-only review immediately before validating a manual dispatch. */
-export function DispatchBriefingView({ draft, allowMessages = false, sellerContacts, cashBatch, validateCash }: {
+export function DispatchBriefingView({ draft, allowMessages = false, sellerContacts, cashBatch, validateCash, pendingReturns = [] }: {
   draft: ManualDispatchDraft
   allowMessages?: boolean
   sellerContacts?: Readonly<Record<string, string | null | undefined>>
   cashBatch?: CashBriefingBatch
   validateCash?: () => Promise<boolean>
+  pendingReturns?: ReadonlyArray<BriefingReturn>
 }) {
   const model = useMemo(() => buildDispatchBriefing(draft), [draft])
   const couriers = useMemo(() => [...model.couriers].sort((a, b) => a.courier.name.localeCompare(b.courier.name, 'fr') || a.courier.courierId.localeCompare(b.courier.courierId)), [model.couriers])
@@ -207,7 +224,7 @@ export function DispatchBriefingView({ draft, allowMessages = false, sellerConta
   const [language, setLanguage] = useState<BriefingLanguage>('fr')
   const [texts, setTexts] = useState<Record<string, Record<BriefingLanguage, string>>>({})
   const cashVersion = cashSignature(cashBatch)
-  const briefingVersion = JSON.stringify([draftSignature(draft), sellerContacts])
+  const briefingVersion = JSON.stringify([draftSignature(draft), sellerContacts, pendingReturns])
   useEffect(() => { setTexts({}); setEditing(undefined) }, [cashVersion, briefingVersion])
   const closeEditor = useCallback(() => setEditing(undefined), [])
   const selected = couriers.find((item) => item.courier.courierId === courierId) ?? couriers[0]
@@ -221,20 +238,23 @@ export function DispatchBriefingView({ draft, allowMessages = false, sellerConta
   function openValidatedText(briefing: CourierBriefing) {
     const id = briefing.courier.courierId
     setTexts((current) => current[id] === undefined ? { ...current, [id]: {
-      fr: generateCourierBriefing(briefing, draft.serviceDate, sellerContacts, 'fr', cashBatch?.status === 'ACTIVE' ? cashBatch.transfers : [], cashBatch?.status === 'ACTIVE' ? cashBatch.courierTransfers : []),
-      mg: generateCourierBriefing(briefing, draft.serviceDate, sellerContacts, 'mg', cashBatch?.status === 'ACTIVE' ? cashBatch.transfers : [], cashBatch?.status === 'ACTIVE' ? cashBatch.courierTransfers : []),
+      fr: generateCourierBriefing(briefing, draft.serviceDate, sellerContacts, 'fr', cashBatch?.status === 'ACTIVE' ? cashBatch.transfers : [], cashBatch?.status === 'ACTIVE' ? cashBatch.courierTransfers : [], pendingReturns),
+      mg: generateCourierBriefing(briefing, draft.serviceDate, sellerContacts, 'mg', cashBatch?.status === 'ACTIVE' ? cashBatch.transfers : [], cashBatch?.status === 'ACTIVE' ? cashBatch.courierTransfers : [], pendingReturns),
     } } : current)
     setEditing(id)
   }
   const collectionCouriers = model.couriers.filter((item) => item.pickups.length > 0)
   const deliveryCouriers = model.couriers.filter((item) => item.deliveries.length > 0)
+  const pickupCount = collectionCouriers.reduce((total, item) => total + item.pickups.length, 0)
+  const deliveryCount = deliveryCouriers.reduce((total, item) => total + item.deliveries.length, 0)
   const payouts = cashBatch?.status === 'ACTIVE' ? cashBatch.transfers.filter((transfer) => transfer.status === 'PENDING') : []
   const payoutCouriers = couriers.filter((item) => payouts.some((transfer) => transfer.courierAccountId === item.courier.courierId))
   const courierTransfers = cashBatch?.status === 'ACTIVE' ? (cashBatch.courierTransfers ?? []).filter((transfer) => transfer.status === 'PENDING') : []
+  const returnCouriers = couriers.filter((item) => pendingReturns.some((parcel) => parcel.holderCourierId === item.courier.courierId))
 
   return <div className="briefing-content">
     {model.warnings.length > 0 && <div className="admin-callout admin-callout--warning" role="alert"><TriangleAlert aria-hidden="true" /><div><strong>Répartition à vérifier</strong><ul>{model.warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul></div></div>}
-    <div className="briefing-viewbar"><div className="admin-segmented" role="group" aria-label="Vue du briefing"><button type="button" className={view === 'overview' ? 'is-active' : undefined} aria-pressed={view === 'overview'} onClick={() => setView('overview')}><List aria-hidden="true" />Vue d’ensemble</button><button type="button" className={view === 'courier' ? 'is-active' : undefined} aria-pressed={view === 'courier'} onClick={() => setView('courier')}><Bike aria-hidden="true" />Par livreur</button></div><p>{draft.pickups.length} récupérations · {draft.packages.length} colis · {model.couriers.length} livreurs</p></div>
+    <div className="briefing-viewbar"><div className="admin-segmented" role="group" aria-label="Vue du briefing"><button type="button" className={view === 'overview' ? 'is-active' : undefined} aria-pressed={view === 'overview'} onClick={() => setView('overview')}><List aria-hidden="true" />Vue d’ensemble</button><button type="button" className={view === 'courier' ? 'is-active' : undefined} aria-pressed={view === 'courier'} onClick={() => setView('courier')}><Bike aria-hidden="true" />Par livreur</button></div><p>{pickupCount} récupérations · {deliveryCount} colis à livrer · {model.couriers.length} livreurs{pendingReturns.length > 0 ? ` · ${pendingReturns.length} à retourner` : ''}</p></div>
     {view === 'courier' && <div className="briefing-courier-toolbar"><div className="briefing-courier-picker"><label htmlFor="briefing-courier">Livreur</label><CourierCombobox inputId="briefing-courier" ariaLabel="Livreur du briefing" value={selected?.courier.courierId ?? ''} couriers={couriers.map(({ courier }) => ({ id: courier.courierId, name: courier.name, contact: courier.contact, active: true }))} onChange={setCourierId} /></div>
       <nav className="briefing-courier-navigation" aria-label="Parcourir les livreurs"><span aria-live="polite" aria-atomic="true">{selectedIndex + 1} / {couriers.length}</span><Button tone="admin" variant="secondary" aria-label="Livreur précédent" title="Livreur précédent" disabled={selectedIndex <= 0} onClick={() => setCourierId(couriers[selectedIndex - 1].courier.courierId)}><ChevronLeft aria-hidden="true" /></Button><Button tone="admin" variant="secondary" aria-label="Livreur suivant" title="Livreur suivant" disabled={selectedIndex < 0 || selectedIndex >= couriers.length - 1} onClick={() => setCourierId(couriers[selectedIndex + 1].courier.courierId)}><ChevronRight aria-hidden="true" /></Button></nav>
     </div>}
@@ -250,10 +270,16 @@ export function DispatchBriefingView({ draft, allowMessages = false, sellerConta
       <BriefingSection number={2} title="Échanges" icon={<ArrowRightLeft aria-hidden="true" />}>{model.transfers.length ? <div className="briefing-exchange-grid">{model.transfers.map((transfer) => <article key={`${transfer.fromCourierId}:${transfer.toCourierId}`} className="briefing-exchange"><header><strong>{transfer.fromCourierName} → {transfer.toCourierName}</strong><small>{transfer.packages.length} colis à transmettre</small></header><PackageList packages={transfer.packages} /></article>)}</div> : <p className="briefing-empty">Aucun échange : chaque livreur conserve les colis qu’il récupère.</p>}</BriefingSection>
       <BriefingSection number={3} title="Colis à livrer" icon={<PackageCheck aria-hidden="true" />}><div className="briefing-courier-grid">{deliveryCouriers.map((briefing) => <article key={briefing.courier.courierId} className="briefing-courier-card"><CourierHeading briefing={briefing} /><PackageList packages={briefing.deliveries} financial /></article>)}</div>{deliveryCouriers.length === 0 && <p className="briefing-empty">Aucun colis affecté à la livraison.</p>}</BriefingSection>
     </>}
-    {allowMessages && <BriefingSection number={4} title="Transferts entre livreurs" icon={<ArrowRightLeft aria-hidden="true" />}>
+    {pendingReturns.length > 0 && <BriefingSection number={4} title="Colis à retourner" icon={<PackageCheck aria-hidden="true" />}>
+      {view === 'courier' && selected ? <>{pendingReturns.some((item) => item.holderCourierId === selected.courier.courierId)
+        ? <PendingReturnList items={pendingReturns.filter((item) => item.holderCourierId === selected.courier.courierId)} />
+        : <p className="briefing-empty">Aucun colis à retourner pour ce livreur.</p>}</>
+        : <div className="briefing-courier-grid">{returnCouriers.map((briefing) => <article key={briefing.courier.courierId} className="briefing-courier-card"><CourierHeading briefing={briefing} /><PendingReturnList items={pendingReturns.filter((item) => item.holderCourierId === briefing.courier.courierId)} /></article>)}</div>}
+    </BriefingSection>}
+    {allowMessages && <BriefingSection number={pendingReturns.length ? 5 : 4} title="Transferts entre livreurs" icon={<ArrowRightLeft aria-hidden="true" />}>
       <CourierCashList transfers={view === 'courier' && selected ? courierTransfers.filter((transfer) => transfer.fromCourierAccountId === selected.courier.courierId || transfer.toCourierAccountId === selected.courier.courierId) : courierTransfers} courierId={view === 'courier' ? selected?.courier.courierId : undefined} stale={cashBatch?.status === 'STALE'} />
     </BriefingSection>}
-    {allowMessages && <BriefingSection number={5} title="Versements à faire" icon={<Banknote aria-hidden="true" />}>
+    {allowMessages && <BriefingSection number={pendingReturns.length ? 6 : 5} title="Versements à faire" icon={<Banknote aria-hidden="true" />}>
       {view === 'courier' && selected ? <PayoutList transfers={payouts.filter((transfer) => transfer.courierAccountId === selected.courier.courierId)} stale={cashBatch?.status === 'STALE'} />
         : cashBatch?.status === 'STALE' ? <PayoutList transfers={[]} stale />
           : payoutCouriers.length ? <div className="briefing-courier-grid">{payoutCouriers.map((briefing) => <article key={briefing.courier.courierId} className="briefing-courier-card"><CourierHeading briefing={briefing} /><PayoutList transfers={payouts.filter((transfer) => transfer.courierAccountId === briefing.courier.courierId)} /></article>)}</div>
@@ -267,7 +293,8 @@ export function AdminBriefingPanel({ accessToken, date, history, busy = false, o
   const [cashBatch, setCashBatch] = useState<CashBriefingBatch>()
   const [cashMessage, setCashMessage] = useState<string>()
   const [cashReady, setCashReady] = useState(false)
-  const [snapshot, setSnapshot] = useState<{ planId: string; draft: ManualDispatchDraft; sellerContacts?: Readonly<Record<string, string | null>> }>()
+  const [returnsReady, setReturnsReady] = useState(false)
+  const [snapshot, setSnapshot] = useState<{ planId: string; draft: ManualDispatchDraft; pendingReturns?: BriefingReturn[]; sellerContacts?: Readonly<Record<string, string | null>> }>()
   const [loading, setLoading] = useState(false)
   const [message, setMessage] = useState<string>()
   const [reload, setReload] = useState(0)
@@ -276,22 +303,23 @@ export function AdminBriefingPanel({ accessToken, date, history, busy = false, o
   const planId = active?.id
   const version = active?.version
   const validationContext = useRef('')
-  validationContext.current = JSON.stringify([accessToken, date, planId, snapshot && draftSignature(snapshot.draft)])
+  validationContext.current = JSON.stringify([accessToken, date, planId, snapshot && draftSignature(snapshot.draft), snapshot?.pendingReturns])
   async function validateCash() {
-    if (!planId) return false
+    if (!planId || !snapshot) return false
     const expectedContext = validationContext.current
     try {
-      const [batches, currentDraft] = await Promise.all([
+      const [batches, currentDraft, pendingReturns] = await Promise.all([
         listCashBriefings(accessToken, planId),
         getManualDraftForPlan(planId, accessToken),
+        getManualDraftPendingReturns(snapshot.draft.id, accessToken),
       ])
       if (validationContext.current !== expectedContext) return false
       if (!currentDraft || currentDraft.status !== 'FINALIZED' || currentDraft.serviceDate !== date
         || (currentDraft.finalPlanId && currentDraft.finalPlanId !== planId)) {
         setCashReady(false); setCashMessage('Le dispatch a changé. Actualisez le briefing avant de le transmettre.'); return false
       }
-      if (!snapshot || draftSignature(currentDraft) !== draftSignature(snapshot.draft)) {
-        setSnapshot({ planId, draft: currentDraft, sellerContacts: snapshot?.sellerContacts })
+      if (draftSignature(currentDraft) !== draftSignature(snapshot.draft) || JSON.stringify(pendingReturns) !== JSON.stringify(snapshot.pendingReturns)) {
+        setSnapshot({ planId, draft: currentDraft, pendingReturns, sellerContacts: snapshot.sellerContacts })
         setCashMessage('Les informations des colis ont changé. Rouvrez le texte ; les versions FR et MG seront régénérées.'); return false
       }
       const current = batches.find((b) => ['ACTIVE', 'STALE', 'COMPLETED'].includes(b.status))
@@ -305,7 +333,7 @@ export function AdminBriefingPanel({ accessToken, date, history, busy = false, o
   useEffect(() => {
     const controller = new AbortController()
     setSnapshot(undefined); setMessage(undefined)
-    setCashBatch(undefined); setCashMessage(undefined); setCashReady(false)
+    setCashBatch(undefined); setCashMessage(undefined); setCashReady(false); setReturnsReady(false)
     if (!planId) { setLoading(false); return () => controller.abort() }
     setLoading(true)
     void (async () => {
@@ -324,7 +352,13 @@ export function AdminBriefingPanel({ accessToken, date, history, busy = false, o
       ])
       if (controller.signal.aborted) return
       if (!draft || draft.serviceDate !== date || draft.status !== 'FINALIZED' || (draft.finalPlanId && draft.finalPlanId !== planId)) throw new Error('Le briefing de ce plan n’est pas disponible. Consultez Dispatch ou actualisez la journée.')
-      setSnapshot({ planId, draft, sellerContacts: clients ? Object.fromEntries(clients.map((client) => [client.accountId, client.phone ?? null])) : undefined })
+      const pendingReturns = await getManualDraftPendingReturns(draft.id, accessToken, controller.signal).catch((error: unknown) => {
+        if (!controller.signal.aborted) setCashMessage(`Retours à vérifier avant de transmettre le briefing : ${errorMessage(error)}`)
+        return undefined
+      })
+      if (controller.signal.aborted) return
+      setSnapshot({ planId, draft, pendingReturns, sellerContacts: clients ? Object.fromEntries(clients.map((client) => [client.accountId, client.phone ?? null])) : undefined })
+      setReturnsReady(pendingReturns !== undefined)
       setCashBatch(batches?.find((batch) => ['ACTIVE', 'STALE', 'COMPLETED'].includes(batch.status)))
       setCashReady(batches !== undefined)
     })().catch((error: unknown) => { if (!controller.signal.aborted) setMessage(errorMessage(error)) })
@@ -335,6 +369,6 @@ export function AdminBriefingPanel({ accessToken, date, history, busy = false, o
   const ready = !busy && !loading && snapshot?.planId === planId ? snapshot?.draft : undefined
   return <section className="admin-panel admin-briefing" aria-labelledby="briefing-title">
     <header className="admin-panel__heading"><div><p className="admin-eyebrow">Organisation de la journée</p><h2 id="briefing-title">Briefing</h2><p>Les récupérations, les échanges, les colis et les versements à faire par livreur.</p></div><div className="admin-toolbar"><label className="admin-date-field"><CalendarDays aria-hidden="true" /><span>Date d’activité</span><input type="date" required value={date} onChange={(event) => { if (event.target.value) onDateChange(event.target.value) }} /></label>{onOpenPayouts && <Button tone="admin" variant="secondary" onClick={onOpenPayouts}><Banknote aria-hidden="true" />Modifier les versements</Button>}<Button tone="admin" variant="secondary" disabled={busy || loading} onClick={() => { setReload((value) => value + 1); onRefresh?.() }}><RefreshCw aria-hidden="true" />Actualiser</Button></div></header>
-    {busy || loading ? <div className="admin-empty" role="status"><LoaderCircle className="admin-spin" aria-hidden="true" /><strong>Chargement du briefing…</strong></div> : message ? <div className="admin-callout admin-callout--warning" role="alert"><TriangleAlert aria-hidden="true" /><div><strong>Briefing indisponible</strong><span>{message}</span><Button tone="admin" variant="secondary" size="small" onClick={onOpenDispatch}>Ouvrir Dispatch</Button></div></div> : ready ? <>{cashMessage && <p role="alert" className="admin-callout admin-callout--warning">{cashMessage}</p>}<DispatchBriefingView key={`${planId}:${ready.id}:${ready.version}`} draft={ready} allowMessages={cashReady} sellerContacts={snapshot?.sellerContacts} cashBatch={cashBatch} validateCash={validateCash} /></> : <div className="admin-empty"><MessageSquareText aria-hidden="true" /><strong>Aucun dispatch validé pour le {formatDate(date)}</strong><span>Validez d’abord les affectations de cette journée pour préparer les briefings.</span><Button tone="admin" onClick={onOpenDispatch}>Ouvrir Dispatch<ArrowRight aria-hidden="true" /></Button></div>}
+    {busy || loading ? <div className="admin-empty" role="status"><LoaderCircle className="admin-spin" aria-hidden="true" /><strong>Chargement du briefing…</strong></div> : message ? <div className="admin-callout admin-callout--warning" role="alert"><TriangleAlert aria-hidden="true" /><div><strong>Briefing indisponible</strong><span>{message}</span><Button tone="admin" variant="secondary" size="small" onClick={onOpenDispatch}>Ouvrir Dispatch</Button></div></div> : ready ? <>{cashMessage && <p role="alert" className="admin-callout admin-callout--warning">{cashMessage}</p>}<DispatchBriefingView key={`${planId}:${ready.id}:${ready.version}`} draft={ready} allowMessages={cashReady && returnsReady} pendingReturns={snapshot?.pendingReturns} sellerContacts={snapshot?.sellerContacts} cashBatch={cashBatch} validateCash={validateCash} /></> : <div className="admin-empty"><MessageSquareText aria-hidden="true" /><strong>Aucun dispatch validé pour le {formatDate(date)}</strong><span>Validez d’abord les affectations de cette journée pour préparer les briefings.</span><Button tone="admin" onClick={onOpenDispatch}>Ouvrir Dispatch<ArrowRight aria-hidden="true" /></Button></div>}
   </section>
 }

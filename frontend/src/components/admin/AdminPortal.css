@@ -689,11 +689,15 @@
 }
 
 .admin-pickup-summary {
+  flex-wrap: wrap;
   padding: 0.65rem 1rem;
   color: var(--admin-navy);
   background: #fff8f3;
   border-bottom: 1px solid #f5e2d6;
 }
+
+.admin-pickup-summary > div { flex: 1 1 12rem; min-width: 0; overflow-wrap: anywhere; }
+.admin-pickup-summary > button { margin-left: auto; flex: 0 0 auto; }
 
 .admin-package-table {
   min-width: 0;

@@ -97,9 +97,9 @@ public final class DailyReportPdfRenderer {
                 writer.tableRowWithComment(new String[] {
                     text(item.recipientName()),
                     text(item.recipientContact()),
-                    text(item.destinationLabel()),
+                    text(item.destinationWithWindow()),
                     clientOutcomeLabel(item),
-                    text(item.outcomeNote()),
+                    text(item.comment()),
                     ariary(item.actualAmountCollectedAriary()),
                     ariary(item.appliedDeliveryFeeAriary()),
                     ariary(item.amountToRemitAriary())
@@ -225,6 +225,7 @@ public final class DailyReportPdfRenderer {
                     + " · Frais " + ariary(item.appliedDeliveryFeeAriary())
                     + " · À reverser " + ariary(item.amountToRemitAriary());
             List<String> flags = new ArrayList<>();
+            if (item.requestedDeliveryWindow() != null) flags.add("Créneau demandé : " + item.requestedDeliveryWindow());
             if (item.mobileMoneyPaid()) flags.add("Mobile Money (informatif)");
             if (item.faritra()) flags.add("Faritra");
             if (item.pricingZoneName() != null && !item.pricingZoneName().isBlank()) {
@@ -244,7 +245,7 @@ public final class DailyReportPdfRenderer {
             }
             if (item.finalizedAt() != null) flags.add("finalisé le " + formatDateTime(item.finalizedAt()));
             writer.packageRow(title, route, assignment, finance, joinNonBlank(" · ", flags.toArray(String[]::new)),
-                    item.outcomeNote());
+                    item.comment());
         }
     }
 
@@ -583,7 +584,7 @@ public final class DailyReportPdfRenderer {
             List<List<String>> wrapped = new ArrayList<>();
             int maxLines = 1;
             for (int index = 0; index < values.length; index++) {
-                List<String> lines = wrap(safe(values[index]), font, fontSize, widths[index] - 10);
+                List<String> lines = wrapCell(values[index], font, fontSize, widths[index] - 10);
                 wrapped.add(lines);
                 maxLines = Math.max(maxLines, lines.size());
             }
@@ -632,7 +633,7 @@ public final class DailyReportPdfRenderer {
             float leading = header ? 12.5f : 12.2f;
             int maxLines = 1;
             for (int index = 0; index < values.length; index++) {
-                maxLines = Math.max(maxLines, wrap(safe(values[index]), font, fontSize, widths[index] - 10).size());
+                maxLines = Math.max(maxLines, wrapCell(values[index], font, fontSize, widths[index] - 10).size());
             }
             return Math.max(header ? 29 : 31, (maxLines * leading) + 13);
         }
@@ -692,6 +693,13 @@ public final class DailyReportPdfRenderer {
                 drawText(line, x, y, font, fontSize, red, green, blue);
                 y -= leading;
             }
+        }
+
+        private List<String> wrapCell(String value, PDFont font, float fontSize, float maxWidth) throws IOException {
+            if (value == null || value.isBlank()) return List.of("—");
+            List<String> result = new ArrayList<>();
+            for (String line : value.split("\\R")) result.addAll(wrap(line, font, fontSize, maxWidth));
+            return result;
         }
 
         private List<String> wrap(String value, PDFont font, float fontSize, float maxWidth) throws IOException {

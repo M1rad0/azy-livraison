@@ -27,12 +27,14 @@ public class DispatchSourceRepository {
                    dr.requested_date,
                    dr.pickup_label, dr.pickup_query,
                    dr.pickup_latitude, dr.pickup_longitude,
+                   dr.pickup_time, COALESCE(NULLIF(dr.pickup_contact, ''), a.phone) AS pickup_contact,
+                   dr.pickup_note, p.delivery_comment,
                    p.recipient_name, p.faritra,
                    p.destination_label, p.destination_query,
                    p.destination_latitude, p.destination_longitude,
                    p.contact, p.amount_to_collect_ariary, p.mobile_money_paid, p.collect_delivery_fee_from_seller,
                    p.pricing_zone_id, p.pricing_zone_name, p.delivery_fee_ariary,
-                   p.final_delivery_fee_ariary, p.held_by_courier_id,
+                   p.final_delivery_fee_ariary, p.held_by_courier_id, p.final_outcome,
                    p.distance_from_center_meters, p.pricing_distance_mode,
                    p.pricing_zone_max_distance_meters,
                    p.pricing_policy_version, p.pricing_policy_id,
@@ -207,7 +209,11 @@ public class DispatchSourceRepository {
                 com.azylivraison.delivery.domain.DeliveryTimePreference.valueOf(resultSet.getString("delivery_time_preference")),
                 resultSet.getBoolean("collect_delivery_fee_from_seller"),
                 nullableLong(resultSet, "final_delivery_fee_ariary"),
-                resultSet.getObject("held_by_courier_id", UUID.class));
+                resultSet.getObject("held_by_courier_id", UUID.class),
+                resultSet.getObject("pickup_time", java.time.LocalTime.class), resultSet.getString("pickup_contact"),
+                resultSet.getString("pickup_note"), resultSet.getString("delivery_comment"),
+                resultSet.getString("final_outcome") == null ? null
+                        : com.azylivraison.delivery.domain.DeliveryPackageOutcome.valueOf(resultSet.getString("final_outcome")));
     }
 
     private Long nullableLong(ResultSet resultSet, String column) throws SQLException {

@@ -34,11 +34,20 @@ public class AdminDeliveryRequestController {
 
     private final DeliveryRequestService service;
     private final AdvancedPricingService pricingService;
+    private final com.azylivraison.delivery.service.PickupDetailsService pickupDetails;
 
     public AdminDeliveryRequestController(DeliveryRequestService service,
-            AdvancedPricingService pricingService) {
+            AdvancedPricingService pricingService,
+            com.azylivraison.delivery.service.PickupDetailsService pickupDetails) {
         this.service = service;
         this.pricingService = pricingService;
+        this.pickupDetails = pickupDetails;
+    }
+
+    @org.springframework.web.bind.annotation.PutMapping("/delivery-requests/{id}/pickup-details")
+    public DeliveryRequestResponse updatePickupDetails(@PathVariable UUID id,
+            @Valid @RequestBody UpdatePickupDetailsRequest input, @AuthenticationPrincipal Jwt jwt) {
+        return pickupDetails.update(id, input, UUID.fromString(jwt.getClaimAsString("accountId")));
     }
 
     @GetMapping("/delivery-requests")

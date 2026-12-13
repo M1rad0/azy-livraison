@@ -15,6 +15,7 @@ import {
   PackageCheck,
   PackageX,
   Pencil,
+  Phone,
   RefreshCw,
   RotateCcw,
   Search,
@@ -42,13 +43,16 @@ import {
   type DeliveryPackageOutcome,
   type DownloadedReport,
   type DailyReportFormat,
+  type DeliveryRequest,
 } from '../../api/admin'
 import { ConfirmDialog } from '../ConfirmDialog'
 import { formatOneHourWindow } from '../../deliveryWindows'
 import { ExistingPackageActions, type EditablePackageContext } from '../ExistingPackageActions'
 import { AdminPackageOutcomeDialog, type PackageOutcomeInput } from './AdminPackageOutcomeDialog'
 import { AdminDeliveryFeeDialog, type DeliveryFeeInput } from './AdminDeliveryFeeDialog'
-import { errorMessage, formatAriary, formatDate, formatDateTime, formatTime, locationLabel } from './adminHelpers'
+import { AdminPickupDetailsDialog } from './AdminPickupDetailsDialog'
+import { errorMessage, formatAriary, formatDate, formatDateTime, formatTime } from './adminHelpers'
+import { dispatchPlace } from './manualDispatchPresentation'
 
 const OUTCOME_LABELS: Record<DeliveryPackageOutcome, string> = {
   DELIVERED: 'Livré',
@@ -101,6 +105,7 @@ export function AdminDailyOperationsPanel({
   const [editingPackage, setEditingPackage] = useState<DailyOperationPackage>()
   const [editingFeePackage, setEditingFeePackage] = useState<DailyOperationPackage>()
   const [editingDetails, setEditingDetails] = useState<EditablePackageContext>()
+  const [editingPickup, setEditingPickup] = useState<DeliveryRequest>()
   const detailsController = useRef<AbortController | null>(null)
   const [closing, setClosing] = useState(false)
   const [closingClient, setClosingClient] = useState<ClientClosureItem>()
@@ -148,6 +153,7 @@ export function AdminDailyOperationsPanel({
   useEffect(() => {
     detailsController.current?.abort()
     setEditingDetails(undefined)
+    setEditingPickup(undefined)
     setBusyAction(undefined)
     setDay(undefined)
     setClientClosures(undefined)
@@ -166,7 +172,9 @@ export function AdminDailyOperationsPanel({
         deliveryPackage.ownerDisplayName,
         deliveryPackage.recipientName,
         deliveryPackage.contact,
-        locationLabel(deliveryPackage.destination),
+        deliveryPackage.destination.label ?? '',
+        deliveryPackage.destination.query ?? '',
+        deliveryPackage.destination.destinationQuery ?? '',
         deliveryPackage.distributorCourierName ?? '',
         deliveryPackage.actualCourierName ?? '',
       ].some((value) => value.toLocaleLowerCase('fr').includes(normalized))
@@ -249,6 +257,25 @@ export function AdminDailyOperationsPanel({
         || request.requestedDate !== date) throw new Error('Ce colis a changé. Actualisez le compte rendu avant de le modifier.')
       setEditingDetails({ item, ownerAccountId: request.ownerAccountId, requestedDate: request.requestedDate,
         requestKind: request.requestKind, action: 'EDIT', reportCorrection: true })
+    } catch (failure) {
+      if (!controller.signal.aborted) setError(errorMessage(failure))
+    } finally {
+      if (detailsController.current === controller && !controller.signal.aborted) setBusyAction(undefined)
+    }
+  }
+
+  async function editPickupDetails(deliveryPackage: DailyOperationPackage) {
+    if (!day || day.status === 'CLOSED' || clientClosureById.get(deliveryPackage.ownerAccountId)?.closed) return
+    detailsController.current?.abort()
+    const controller = new AbortController()
+    detailsController.current = controller
+    setBusyAction(`pickup:${deliveryPackage.packageId}`); setError(undefined)
+    try {
+      const request = await getAdminDeliveryRequest(deliveryPackage.deliveryRequestId, accessToken, controller.signal)
+      if (controller.signal.aborted) return
+      if (request.ownerAccountId !== deliveryPackage.ownerAccountId || request.requestedDate !== date
+        || request.id !== deliveryPackage.deliveryRequestId) throw new Error('Cette récupération a changé. Actualisez le compte rendu.')
+      setEditingPickup(request)
     } catch (failure) {
       if (!controller.signal.aborted) setError(errorMessage(failure))
     } finally {
@@ -442,6 +469,7 @@ export function AdminDailyOperationsPanel({
             <div className="admin-day-package-list">
               {visiblePackages.map((deliveryPackage) => {
                 const clientClosed = clientClosureById.get(deliveryPackage.ownerAccountId)?.closed === true
+                const destination = dispatchPlace(deliveryPackage.destination)
                 const deliveryWindow = formatOneHourWindow(deliveryPackage.desiredDeliveryTime,
                   deliveryPackage.desiredDeliveryEndTime, deliveryPackage.desiredDeliveryEndsNextDay,
                   deliveryPackage.deliveryTimePreference)
@@ -450,8 +478,10 @@ export function AdminDailyOperationsPanel({
                   <div className="admin-day-package__identity"><span>{deliveryPackage.sequenceNumber}</span><div><small>{deliveryPackage.ownerDisplayName}{clientClosed ? ' · compte clôturé' : ''}</small><strong>{deliveryPackage.recipientName}</strong><em>{deliveryPackage.contact}</em></div></div>
                   <div>
                     <small>Livraison</small>
-                    <strong><MapPin aria-hidden="true" />{locationLabel(deliveryPackage.destination)}</strong>
+                    <strong><MapPin aria-hidden="true" />{destination.title}</strong>
+                    {destination.address && <em>{destination.address}</em>}
                     <em>Créneau demandé : {deliveryWindow ?? 'Non précisé'}</em>
+                    {deliveryPackage.deliveryComment && <em>Commentaire : {deliveryPackage.deliveryComment}</em>}
                     {deliveryPackage.finalOutcome === 'DELIVERED' || deliveryPackage.finalOutcome === 'RETURN_TO_SENDER' ? (
                       <>
                         <em>Réalisé par : {deliveryPackage.actualCourierName ?? 'Non renseigné — historique'}</em>
@@ -476,6 +506,8 @@ export function AdminDailyOperationsPanel({
                     {deliveryPackage.finalOutcome === 'POSTPONED' && !deliveryPackage.carriedForwardToPackageId && <em>À reprogrammer dans l’onglet Reportés après clôture</em>}
                   </div>
                   <div className="admin-day-package__actions">
+                    {day.status !== 'CLOSED' && !clientClosed && <button className="admin-button admin-button--ghost admin-button--small" type="button"
+                      disabled={Boolean(busyAction)} onClick={() => void editPickupDetails(deliveryPackage)}><Phone aria-hidden="true" />Récupération</button>}
                     {(day.status === 'DISPATCHED' || (day.status === 'OPEN' && deliveryPackage.requestKind === 'EXPRESS'))
                       && deliveryPackage.technicalStatus === 'DISPATCHED' && !clientClosed && (
                       <button className="admin-button admin-button--ghost admin-button--small" type="button" disabled={Boolean(busyAction)}
@@ -576,6 +608,7 @@ export function AdminDailyOperationsPanel({
 
       {editingPackage && <AdminPackageOutcomeDialog deliveryPackage={editingPackage} couriers={couriers} busy={busyAction === `outcome:${editingPackage.packageId}`} error={dialogError} onClose={() => setEditingPackage(undefined)} onSave={(input) => void saveOutcome(input)} />}
       {editingFeePackage && <AdminDeliveryFeeDialog deliveryPackage={editingFeePackage} busy={busyAction === `fee:${editingFeePackage.packageId}`} error={dialogError} onClose={() => setEditingFeePackage(undefined)} onSave={(input) => void saveDeliveryFee(input)} />}
+      {editingPickup && <AdminPickupDetailsDialog request={editingPickup} accessToken={accessToken} onClose={() => setEditingPickup(undefined)} onSaved={async () => { await load(); onChanged() }} />}
       {editingDetails && <ExistingPackageActions context={editingDetails} accessToken={accessToken} administration
         onClose={() => setEditingDetails(undefined)} onSaved={async () => { await load(); onChanged() }} />}
       {closingClient && <ConfirmDialog title={`Clôturer ${closingClient.clientDisplayName} ?`} confirmLabel="Clôturer ce client" busy={busyAction === `close-client:${closingClient.clientAccountId}`} onClose={() => { setClosingClient(undefined); setDialogError(undefined) }} onConfirm={() => void closeClient()}><p>Les {closingClient.packageCount} colis de ce client seront figés. Son rapport financier sera disponible et son montant à reverser sera enregistré.</p>{dialogError && <p className="admin-form-error" role="alert">{dialogError}</p>}</ConfirmDialog>}

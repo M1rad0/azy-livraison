@@ -19,7 +19,21 @@ public record UpdateDeliveryPackageRequest(
         LocalTime desiredDeliveryEndTime,
         DeliveryTimePreference deliveryTimePreference,
         @Valid ConfirmedLocationRequest pickup,
-        Boolean collectDeliveryFeeFromSeller) {
+        Boolean collectDeliveryFeeFromSeller,
+        @PositiveOrZero Long manualDeliveryFeeAriary,
+        @Size(max = 1000) String manualDeliveryFeeReason,
+        @Size(max = 2000) String deliveryComment,
+        Boolean clearManualDeliveryFee) {
+
+    public UpdateDeliveryPackageRequest(Long expectedVersion, String recipientName, Boolean faritra,
+            ConfirmedLocationRequest destination, String contact, Long amountToCollectAriary,
+            Boolean mobileMoneyPaid, LocalTime desiredDeliveryTime, BigDecimal weightKg,
+            LocalTime desiredDeliveryEndTime, DeliveryTimePreference deliveryTimePreference,
+            ConfirmedLocationRequest pickup, Boolean collectDeliveryFeeFromSeller) {
+        this(expectedVersion, recipientName, faritra, destination, contact, amountToCollectAriary,
+                mobileMoneyPaid, desiredDeliveryTime, weightKg, desiredDeliveryEndTime,
+                deliveryTimePreference, pickup, collectDeliveryFeeFromSeller, null, null, null, null);
+    }
 
     public UpdateDeliveryPackageRequest(Long expectedVersion, String recipientName, Boolean faritra,
             ConfirmedLocationRequest destination, String contact, Long amountToCollectAriary,
@@ -34,6 +48,7 @@ public record UpdateDeliveryPackageRequest(
     public CreateDeliveryPackageRequest packageInput() {
         return new CreateDeliveryPackageRequest(recipientName, faritra, destination, contact,
                 amountToCollectAriary, mobileMoneyPaid, desiredDeliveryTime, weightKg,
-                desiredDeliveryEndTime, deliveryTimePreference, collectDeliveryFeeFromSeller);
+                desiredDeliveryEndTime, deliveryTimePreference, collectDeliveryFeeFromSeller,
+                manualDeliveryFeeAriary, manualDeliveryFeeReason, deliveryComment, clearManualDeliveryFee);
     }
 }

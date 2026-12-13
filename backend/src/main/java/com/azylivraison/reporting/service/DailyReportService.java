@@ -343,7 +343,18 @@ public class DailyReportService {
                 deliveryPackage.returnCompletedAt(),
                 successor == null ? deliveryPackage.carriedForwardToPackageId() : successor.packageId(),
                 successor == null ? null : successor.requestedDate(),
-                successor == null ? null : successor.pickupLabel());
+                successor == null ? null : successor.pickupLabel(),
+                requestedWindow(deliveryPackage), deliveryPackage.deliveryComment());
+    }
+
+    private String requestedWindow(DailyPackageRecord item) {
+        if (item.deliveryTimePreference() == com.azylivraison.delivery.domain.DeliveryTimePreference.MORNING) return "Matin";
+        if (item.deliveryTimePreference() == com.azylivraison.delivery.domain.DeliveryTimePreference.AFTERNOON) return "Soir";
+        if (item.desiredDeliveryTime() == null) return null;
+        var end = item.desiredDeliveryEndTime() == null ? item.desiredDeliveryTime().plusHours(1) : item.desiredDeliveryEndTime();
+        var format = java.time.format.DateTimeFormatter.ofPattern("HH:mm");
+        return format.format(item.desiredDeliveryTime()) + "-" + format.format(end)
+                + (!end.isAfter(item.desiredDeliveryTime()) ? " (lendemain)" : "");
     }
 
     private Totals totals(List<DailyPackageRecord> packages) {
@@ -430,12 +441,12 @@ public class DailyReportService {
                                 item.destinationLabel(),
                                 showRequestKind ? requestKinds.get(item.packageId()) : null,
                                 item.outcome(),
-                                item.outcomeNote(),
+                                item.comment(),
                                 item.actualAmountCollectedAriary(),
                                 item.appliedDeliveryFeeAriary(),
                                 item.amountToRemitAriary(),
                                 item.mobileMoneyPaid(),
-                                item.returnedToSender()))
+                                item.returnedToSender(), item.requestedDeliveryWindow()))
                         .toList());
     }
 

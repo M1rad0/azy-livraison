@@ -58,6 +58,7 @@ public class ManualDispatchDraftRepository {
         var tree = mapper.readTree(json);
         if ("DRAFT".equals(draft.status())) {
             java.util.Map<UUID, Long> legacyFees = new java.util.HashMap<>();
+            java.util.Map<UUID, PickupMetadata> legacyMetadata = new java.util.HashMap<>();
             for (var item : tree.path("packages")) {
                 // Only enrich the new field when absent in pre-upgrade drafts. Explicit
                 // nulls and every historical business input remain optimistically checked.
@@ -67,21 +68,41 @@ public class ManualDispatchDraftRepository {
                     Long fee = values.isEmpty() ? null : values.getFirst();
                     legacyFees.put(UUID.fromString(item.path("packageId").asText()), fee);
                 }
+                if (!item.has("pickupContact") && !item.has("pickupTime") && !item.has("pickupNote")
+                        && !item.has("deliveryComment")) {
+                    UUID packageId = UUID.fromString(item.path("packageId").asText());
+                    jdbc.query("""
+                            SELECT dr.pickup_time, COALESCE(NULLIF(dr.pickup_contact,''), seller.phone) AS pickup_contact,
+                                dr.pickup_note, p.delivery_comment
+                            FROM delivery_package p JOIN delivery_request dr ON dr.id=p.delivery_request_id
+                            JOIN app_account seller ON seller.id=dr.owner_account_id WHERE p.id=?
+                            """, (rs, row) -> new PickupMetadata(rs.getObject("pickup_time",java.time.LocalTime.class),
+                            rs.getString("pickup_contact"),rs.getString("pickup_note"),rs.getString("delivery_comment")), packageId)
+                            .stream().findFirst().ifPresent(value -> legacyMetadata.put(packageId,value));
+                }
             }
-            if (!legacyFees.isEmpty()) {
-                var packages = draft.packages().stream().map(p -> !legacyFees.containsKey(p.packageId()) ? p
-                        : new DispatchSourcePackage(p.packageId(), p.deliveryRequestId(), p.ownerAccountId(),
+            if (!legacyFees.isEmpty() || !legacyMetadata.isEmpty()) {
+                var packages = draft.packages().stream().map(p -> {
+                    PickupMetadata metadata = legacyMetadata.get(p.packageId());
+                    return new DispatchSourcePackage(p.packageId(), p.deliveryRequestId(), p.ownerAccountId(),
                                 p.serviceClientName(), p.requestedDate(), p.pickup(), p.recipientName(), p.faritra(),
                                 p.destination(), p.contact(), p.amountToCollectAriary(), p.mobileMoneyPaid(),
                                 p.pricingSnapshot(), p.effectiveWeightKg(), p.desiredDeliveryTime(), p.desiredDeliveryEndTime(),
-                                p.deliveryTimePreference(), p.collectDeliveryFeeFromSeller(), legacyFees.get(p.packageId()),
-                                p.heldByCourierId())).toList();
+                                p.deliveryTimePreference(), p.collectDeliveryFeeFromSeller(),
+                                legacyFees.containsKey(p.packageId()) ? legacyFees.get(p.packageId()) : p.finalDeliveryFeeAriary(),
+                                p.heldByCourierId(), metadata == null ? p.pickupTime() : metadata.time(),
+                                metadata == null ? p.pickupContact() : metadata.contact(),
+                                metadata == null ? p.pickupNote() : metadata.note(),
+                                metadata == null ? p.deliveryComment() : metadata.comment(), p.finalOutcome());
+                }).toList();
                 return new ManualDispatchDraft(draft.id(), draft.serviceDate(), draft.version(), draft.status(), draft.step(),
                         draft.hub(), draft.couriers(), packages, draft.pickups(), draft.collections(), draft.deliveries(), draft.finalPlanId());
             }
         }
         return draft;
     }
+
+    private record PickupMetadata(java.time.LocalTime time, String contact, String note, String comment) { }
 
     public void insert(ManualDispatchDraft draft, UUID actor, String key, String hash) {
         jdbc.update("""

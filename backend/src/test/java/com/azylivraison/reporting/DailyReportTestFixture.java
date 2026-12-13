@@ -29,6 +29,23 @@ final class DailyReportTestFixture {
         return report(1);
     }
 
+    static DailyReport withDeliveryInstructions() {
+        DailyReport source = report();
+        PackageLine p = source.packages().getFirst();
+        PackageLine detailed = new PackageLine(p.packageId(), p.deliveryRequestId(), p.sequenceNumber(),
+                p.ownerAccountId(), p.clientDisplayName(), p.recipientName(), p.recipientContact(), p.pickupLabel(),
+                p.destinationLabel(), p.pricingZoneName(), p.outcome(), p.plannedCourierId(), p.plannedCourierName(),
+                p.actualCourierId(), p.actualCourierName(), p.expectedAmountToCollectAriary(), p.actualAmountCollectedAriary(),
+                p.appliedDeliveryFeeAriary(), p.amountToRemitAriary(), p.mobileMoneyPaid(), p.faritra(), p.finalizedAt(),
+                p.outcomeNote(), p.returnedToSender(), p.returnedToSenderAt(), p.replacementPackageId(),
+                p.postponedToDate(), p.replacementPickupLabel(), "08:00-10:30", "Portail bleu, appeler avant de sonner.");
+        var packages = new ArrayList<>(source.packages());
+        packages.set(0, detailed);
+        return new DailyReport(source.reportId(), source.serviceDate(), source.dispatchPlanId(), source.hubLabel(),
+                source.sourcePlanCount(), source.generatedAt(), source.closure(), source.totals(), source.clients(),
+                source.couriers(), packages);
+    }
+
     static DailyReport report(int sourcePlanCount) {
         Totals general = new Totals(4, 1, 1, 1, 1, 1, 40_000, 7_000, 33_000);
         Totals clientOne = new Totals(2, 1, 1, 0, 0, 0, 40_000, 3_000, 37_000);

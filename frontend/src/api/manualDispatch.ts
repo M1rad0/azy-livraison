@@ -1,4 +1,4 @@
-import type { ConfirmedLocation, DispatchPlan, VehicleType } from './admin'
+import type { ConfirmedLocation, DeliveryPackageOutcome, DispatchPlan, VehicleType } from './admin'
 import type { DeliveryTimePreference } from './client'
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? '/api'
@@ -20,6 +20,9 @@ export interface ManualPackage {
   serviceClientName: string
   requestedDate: string
   pickup: ConfirmedLocation
+  pickupTime?: string | null
+  pickupContact?: string | null
+  pickupNote?: string | null
   recipientName: string
   faritra: boolean
   destination: ConfirmedLocation
@@ -27,8 +30,10 @@ export interface ManualPackage {
   amountToCollectAriary: number
   finalDeliveryFeeAriary?: number | null
   heldByCourierId?: string | null
+  finalOutcome?: DeliveryPackageOutcome | null
   mobileMoneyPaid: boolean
   collectDeliveryFeeFromSeller?: boolean
+  deliveryComment?: string | null
   effectiveWeightKg: number
   desiredDeliveryTime?: string
   desiredDeliveryEndTime?: string
@@ -36,6 +41,19 @@ export interface ManualPackage {
   pricingSnapshot?: { deliveryFeeAriary?: number | null } | null
 }
 export interface ManualPickup { id: string; location: ConfirmedLocation; packageIds: string[] }
+export interface ManualPendingReturn {
+  packageId: string
+  holderCourierId: string
+  holderCourierName: string
+  ownerAccountId: string
+  sellerName: string
+  sellerContact?: string | null
+  pickup: ConfirmedLocation
+  destination: ConfirmedLocation
+  recipientName: string
+  contact: string
+  deliveryComment?: string | null
+}
 export interface ManualCollection { pickupId: string; courierId: string; order: number }
 export interface ManualDelivery { packageId: string; courierId: string; order: number }
 export type ManualDispatchStep = 'COLLECTION' | 'DELIVERY' | 'REVIEW'
@@ -70,6 +88,9 @@ export function getActiveManualDraft(date: string, token: string, signal?: Abort
 }
 export function getManualDraftForPlan(planId: string, token: string, signal?: AbortSignal) {
   return request<ManualDispatchDraft | undefined>(`/for-plan/${encodeURIComponent(planId)}`, token, { signal })
+}
+export function getManualDraftPendingReturns(id: string, token: string, signal?: AbortSignal) {
+  return request<ManualPendingReturn[]>(`/${encodeURIComponent(id)}/pending-returns`, token, { signal })
 }
 export function createManualDraft(input: { serviceDate: string; courierIds: string[]; hubOverride?: ConfirmedLocation }, key: string, token: string) {
   return request<ManualDispatchDraft>('', token, { method: 'POST', headers: { 'Idempotency-Key': key }, body: JSON.stringify(input) })

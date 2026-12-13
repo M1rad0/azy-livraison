@@ -18,7 +18,8 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
-@RestControllerAdvice(assignableTypes = {AdminDispatchController.class, ManualDispatchController.class})
+@RestControllerAdvice(assignableTypes = {AdminDispatchController.class, ManualDispatchController.class,
+        PendingReturnBriefingController.class})
 public class DispatchExceptionHandler {
 
     @ExceptionHandler(MethodArgumentNotValidException.class)

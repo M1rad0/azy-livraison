@@ -25,10 +25,13 @@ import {
   ClientPackageDialog,
   emptyClientPackage,
   packageWindowInput,
+  packageDeliveryFee,
+  packageManualFeeInput,
   type ClientPackageDraft,
 } from './ClientPackageDialog'
 import { LocationPicker } from './LocationPicker'
 import { ClientPackageCsvImport } from './ClientPackageCsvImport'
+import { PickupDetailsFields, type PickupDetailsDraft } from './PickupDetailsFields'
 
 function tomorrow(): string {
   const parts = new Intl.DateTimeFormat('en-CA', {
@@ -108,6 +111,7 @@ export function ClientDeliveryRequestForm({
     requestKind === 'EXPRESS' ? today() : tomorrow()
   ))
   const [pickup, setPickup] = useState<Location>(() => pickupLocation(defaultPickup))
+  const [pickupDetails, setPickupDetails] = useState<PickupDetailsDraft>({ pickupTime: '', pickupContact: '', pickupNote: '' })
   const [saveAsDefaultPickup, setSaveAsDefaultPickup] = useState(false)
   const [packages, setPackages] = useState<ClientPackageDraft[]>([])
   const [editingIndex, setEditingIndex] = useState<number | null>(null)
@@ -122,10 +126,11 @@ export function ClientDeliveryRequestForm({
     0,
   ), [packages])
   const deliveryFeeTotal = useMemo(() => packages.reduce(
-    (sum, item) => sum + (item.pricingQuote?.deliveryFeeAriary ?? 0),
+    (sum, item) => sum + (packageDeliveryFee(item) ?? 0),
     0,
   ), [packages])
-  const packagesToCorrect = packages.filter((item) => !locationConfirmed(item.destination) || !item.pricingQuote).length
+  const packagesToCorrect = packages.filter((item) => !locationConfirmed(item.destination)
+    || (!item.pricingQuote && !(clientAccountId && item.manualDeliveryFeeAriary !== undefined))).length
 
   function startAdding() {
     if (importing) return
@@ -162,6 +167,10 @@ export function ClientDeliveryRequestForm({
       setError('Confirmez le point de retrait sur la carte.')
       return
     }
+    if (pickupDetails.pickupContact.trim() && !isValidPhoneNumber(pickupDetails.pickupContact)) {
+      setError(PHONE_NUMBER_ERROR)
+      return
+    }
     if (packages.length === 0) {
       setError('Ajoutez au moins un colis à la demande.')
       return
@@ -186,6 +195,9 @@ export function ClientDeliveryRequestForm({
         requestedDate,
         requestKind,
         pickup: apiLocation(pickup, 'Point de retrait'),
+        pickupTime: pickupDetails.pickupTime || undefined,
+        pickupContact: pickupDetails.pickupContact.trim() ? normalizePhoneNumber(pickupDetails.pickupContact) : undefined,
+        pickupNote: pickupDetails.pickupNote.trim() || undefined,
         saveAsDefaultPickup,
         packages: packages.map((item, index) => ({
           recipientName: item.recipientName,
@@ -195,6 +207,8 @@ export function ClientDeliveryRequestForm({
           amountToCollectAriary: Number(item.amountToCollectAriary),
           mobileMoneyPaid: item.mobileMoneyPaid,
           collectDeliveryFeeFromSeller: item.collectDeliveryFeeFromSeller ?? false,
+          deliveryComment: item.deliveryComment?.trim() || undefined,
+          ...(clientAccountId ? packageManualFeeInput(item) : {}),
           ...(item.weightKg ? { weightKg: Number(item.weightKg) } : {}),
           ...packageWindowInput(item),
         })),
@@ -282,6 +296,7 @@ export function ClientDeliveryRequestForm({
                 }}
               />
             </div>
+            <PickupDetailsFields value={pickupDetails} onChange={setPickupDetails} />
             <label className="client-check-card client-check-card--wide">
               <input
                 type="checkbox"
@@ -331,11 +346,11 @@ export function ClientDeliveryRequestForm({
                   <span>N°</span><span>Destinataire</span><span>Destination</span><span>Encaissement</span><span>Options</span><span />
                 </div>
                 {packages.map((item, index) => (
-                  <article className={`client-package-row${!locationConfirmed(item.destination) || !item.pricingQuote ? ' client-package-row--needs-review' : ''}`} role="listitem" key={item.localId}>
+                  <article className={`client-package-row${!locationConfirmed(item.destination) || packageDeliveryFee(item) === undefined ? ' client-package-row--needs-review' : ''}`} role="listitem" key={item.localId}>
                     <div className="client-package-row__index">{index + 1}</div>
                     <div className="client-package-row__recipient"><strong>{item.recipientName}</strong><small>{item.contact}</small></div>
-                    <div className="client-package-row__destination"><strong>{item.destination.label || item.destination.destinationQuery}</strong>{item.importResolvedPlace && <small title={item.importResolvedPlace}>Lieu retenu : {item.importResolvedPlace.split(',').map((part) => part.trim()).filter(Boolean).slice(0, 2).join(', ')}</small>}<small>{item.pricingQuote ? `Zone ${item.pricingQuote.pricingZoneName}` : 'Lieu ou tarif à confirmer'}{item.faritra ? ' · Faritra' : ''}</small>{item.importWarning && <small className="client-package-row__warning">{item.importWarning}</small>}</div>
-                    <div className="client-package-row__amount"><strong>{formatAriary(Number(item.amountToCollectAriary))}</strong><small>{item.pricingQuote ? `dont ${formatAriary(item.pricingQuote.deliveryFeeAriary)} de livraison · à encaisser` : 'À encaisser'}{item.mobileMoneyPaid ? ' · Mobile Money signalé' : ''}</small></div>
+                    <div className="client-package-row__destination"><strong>{item.destination.label || item.destination.destinationQuery}</strong>{item.importResolvedPlace && <small title={item.importResolvedPlace}>Lieu retenu : {item.importResolvedPlace.split(',').map((part) => part.trim()).filter(Boolean).slice(0, 2).join(', ')}</small>}<small>{item.manualDeliveryFeeAriary !== undefined ? 'Tarif convenu' : item.pricingQuote ? `Zone ${item.pricingQuote.pricingZoneName}` : 'Lieu ou tarif à confirmer'}{item.faritra ? ' · Faritra' : ''}</small>{item.importWarning && <small className="client-package-row__warning">{item.importWarning}</small>}</div>
+                    <div className="client-package-row__amount"><strong>{formatAriary(Number(item.amountToCollectAriary))}</strong><small>{packageDeliveryFee(item) !== undefined ? `dont ${formatAriary(packageDeliveryFee(item)!)} de livraison · à encaisser` : 'À encaisser'}{item.mobileMoneyPaid ? ' · Mobile Money signalé' : ''}</small></div>
                     <div className="client-package-row__tags">
                       {formatOneHourWindow(item.desiredDeliveryTime, item.desiredDeliveryEndTime, undefined, item.deliveryTimePreference) && <span>{formatOneHourWindow(item.desiredDeliveryTime, item.desiredDeliveryEndTime, undefined, item.deliveryTimePreference)}</span>}
                       {item.weightKg && <span>{item.weightKg} kg</span>}
@@ -392,6 +407,7 @@ export function ClientDeliveryRequestForm({
           packageNumber={editingIndex + 1}
           requestKind={requestKind}
           geocodingClientAccountId={clientAccountId}
+          allowManualFee={Boolean(clientAccountId)}
           quotePrice={quotePrice}
           onSave={savePackage}
           onClose={() => setEditingIndex(null)}

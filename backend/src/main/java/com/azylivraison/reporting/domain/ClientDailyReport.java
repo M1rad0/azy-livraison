@@ -12,7 +12,7 @@ import com.azylivraison.delivery.domain.DeliveryRequestKind;
 /**
  * Client-facing projection of a closed daily report.
  *
- * <p>This contract intentionally excludes dispatch, courier, closure and timing
+ * <p>This contract intentionally excludes dispatch, courier, closure and estimated timing
  * metadata. Those values remain available in the internal {@link DailyReport}
  * snapshot for operations and audit purposes.</p>
  */
@@ -46,7 +46,17 @@ public record ClientDailyReport(
             long appliedDeliveryFeeAriary,
             long amountToRemitAriary,
             boolean mobileMoneyPaid,
-            boolean returnedToSender) {
+            boolean returnedToSender,
+            String requestedDeliveryWindow) {
+
+        public PackageLine(UUID packageId, String recipientName, String recipientContact, String pickupLabel,
+                String destinationLabel, DeliveryRequestKind requestKind, PackageOutcome outcome, String comment,
+                long actualAmountCollectedAriary, long appliedDeliveryFeeAriary, long amountToRemitAriary,
+                boolean mobileMoneyPaid, boolean returnedToSender) {
+            this(packageId, recipientName, recipientContact, pickupLabel, destinationLabel, requestKind,
+                    outcome, comment, actualAmountCollectedAriary, appliedDeliveryFeeAriary, amountToRemitAriary,
+                    mobileMoneyPaid, returnedToSender, null);
+        }
 
         public PackageLine {
             Objects.requireNonNull(packageId, "packageId");

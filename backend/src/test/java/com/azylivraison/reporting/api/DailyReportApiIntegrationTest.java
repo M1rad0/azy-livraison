@@ -390,6 +390,72 @@ class DailyReportApiIntegrationTest {
                 .andExpect(status().isForbidden());
     }
 
+    @Test
+    void requestedWindowAndDeliveryInstructionsReachClientJsonAndSpreadsheetWithoutChangingMoney() throws Exception {
+        installScenario(true);
+        jdbcTemplate.update("""
+                UPDATE delivery_package SET desired_delivery_time='08:00', desired_delivery_end_time='10:30',
+                    delivery_time_preference='CUSTOM', delivery_comment='Portail bleu, appeler avant de sonner.'
+                WHERE id=?
+                """, DELIVERED_ID);
+        mockMvc.perform(get("/api/client/reports/{date}", SERVICE_DATE).with(client(CLIENT_ONE_ID)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totals.amountCollectedAriary").value(12_000))
+                .andExpect(jsonPath("$.totals.deliveryFeesAriary").value(3_000))
+                .andExpect(jsonPath("$.totals.amountToRemitAriary").value(9_000))
+                .andExpect(jsonPath("$.packages[?(@.packageId == '" + DELIVERED_ID + "')].requestedDeliveryWindow")
+                        .value(org.hamcrest.Matchers.contains("08:00-10:30")))
+                .andExpect(jsonPath("$.packages[?(@.packageId == '" + DELIVERED_ID + "')].comment")
+                        .value(org.hamcrest.Matchers.contains("Livraison : Portail bleu, appeler avant de sonner.\nCompte rendu : Compte rendu Destinataire Mobile Money")))
+                .andExpect(jsonPath("$.couriers").doesNotExist())
+                .andExpect(jsonPath("$.dispatchPlanId").doesNotExist())
+                .andExpect(jsonPath("$.packages[0].plannedCourierName").doesNotExist())
+                .andExpect(jsonPath("$.packages[0].actualCourierName").doesNotExist())
+                .andExpect(jsonPath("$.packages[0].finalizedAt").doesNotExist());
+        var general = reportService.getGeneralReport(SERVICE_DATE);
+        var item = general.packages().stream().filter(p -> p.packageId().equals(DELIVERED_ID)).findFirst().orElseThrow();
+        assertThat(item.requestedDeliveryWindow()).isEqualTo("08:00-10:30");
+        assertThat(item.deliveryComment()).isEqualTo("Portail bleu, appeler avant de sonner.");
+        assertThat(item.actualAmountCollectedAriary()).isEqualTo(12_000);
+        assertThat(item.appliedDeliveryFeeAriary()).isEqualTo(3_000);
+        var xlsx = mockMvc.perform(get("/api/client/reports/{date}.xlsx", SERVICE_DATE).with(client(CLIENT_ONE_ID)))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray();
+        try (XSSFWorkbook workbook = new XSSFWorkbook(new ByteArrayInputStream(xlsx))) {
+            Sheet report = workbook.getSheet("Rapport client");
+            Row delivered = rowWithValue(report, 0, "Destinataire Mobile Money");
+            assertThat(delivered.getCell(2).getStringCellValue()).contains("Créneau : 08:00-10:30");
+            assertThat(delivered.getCell(4).getStringCellValue())
+                    .isEqualTo("Livraison : Portail bleu, appeler avant de sonner.\nCompte rendu : Compte rendu Destinataire Mobile Money");
+            assertThat(delivered.getCell(5).getNumericCellValue()).isEqualTo(12_000);
+            assertThat(delivered.getCell(6).getNumericCellValue()).isEqualTo(3_000);
+            assertThat(delivered.getCell(7).getNumericCellValue()).isEqualTo(9_000);
+            assertThat(sheetContains(report, "Hery")).isFalse();
+            assertThat(sheetContains(report, "Fara")).isFalse();
+            assertThat(sheetContains(report, "Maison Soa clôture")).isFalse();
+        }
+    }
+
+    @Test
+    void requestedPeriodsAndOvernightWindowAreInformativeInClosedReports() throws Exception {
+        installScenario(true);
+        String[][] windows = {
+                {"00:00", "12:00", "MORNING", "Matin"},
+                {"12:00", "23:59", "AFTERNOON", "Soir"},
+                {"23:30", "00:30", "CUSTOM", "23:30-00:30 (lendemain)"}
+        };
+        for (String[] window : windows) {
+            jdbcTemplate.update("""
+                    UPDATE delivery_package SET desired_delivery_time=?, desired_delivery_end_time=?,
+                        delivery_time_preference=? WHERE id=?
+                    """, Time.valueOf(window[0] + ":00"), Time.valueOf(window[1] + ":00"), window[2], DELIVERED_ID);
+            mockMvc.perform(get("/api/client/reports/{date}", SERVICE_DATE).with(client(CLIENT_ONE_ID)))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.packages[?(@.packageId == '" + DELIVERED_ID + "')].requestedDeliveryWindow")
+                            .value(org.hamcrest.Matchers.contains(window[3])))
+                    .andExpect(jsonPath("$.totals.amountToRemitAriary").value(9_000));
+        }
+    }
+
     private void installScenario(boolean closed) {
         insertCourier(COURIER_ONE_ID, "Hery", "MOTO");
         insertCourier(COURIER_TWO_ID, "Fara", "BICYCLE");

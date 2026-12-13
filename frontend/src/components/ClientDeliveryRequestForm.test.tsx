@@ -54,6 +54,33 @@ describe('ClientDeliveryRequestForm', () => {
     vi.clearAllMocks()
   })
 
+  it('transmet les consignes du retrait et le tarif convenu admin même sans devis disponible', async () => {
+    const createRequest = vi.fn().mockResolvedValue(createdRequest)
+    const quotePrice = vi.fn().mockRejectedValue(new Error('Tarif indisponible'))
+    render(<ClientDeliveryRequestForm accessToken="admin-token" defaultPickup={defaultPickup} clientAccountId="client-1"
+      createRequest={createRequest} quotePrice={quotePrice} onCreated={vi.fn()} onCancel={vi.fn()} />)
+    fireEvent.change(screen.getByLabelText('Heure de récupération · facultatif'), { target: { value: '08:45' } })
+    fireEvent.change(screen.getByLabelText('Numéro à appeler au retrait · facultatif'), { target: { value: '0381415216' } })
+    fireEvent.change(screen.getByLabelText('Note de récupération · facultatif'), { target: { value: ' Demander la gardienne ' } })
+    fireEvent.click(screen.getByRole('button', { name: /Ajouter un colis/ }))
+    fireEvent.change(screen.getByLabelText('Nom du client destinataire'), { target: { value: 'Miora' } })
+    fireEvent.change(screen.getByLabelText('Contact client'), { target: { value: '0340000000' } })
+    fireEvent.change(screen.getByLabelText(/Libellé \/ repère de livraison/), { target: { value: 'Bureau' } })
+    fireEvent.click(screen.getByRole('radio', { name: /Écrasement manuel/ }))
+    fireEvent.change(screen.getByLabelText('Tarif final (Ar)'), { target: { value: '2500' } })
+    fireEvent.change(screen.getByLabelText('Raison obligatoire'), { target: { value: ' Prix annoncé ' } })
+    fireEvent.change(screen.getByLabelText('Commentaire pour la livraison · facultatif'), { target: { value: ' Appeler avant ' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmer Lieu de livraison' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Enregistrer le colis' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    fireEvent.click(screen.getByRole('button', { name: 'Envoyer la demande' }))
+    await waitFor(() => expect(createRequest).toHaveBeenCalledWith(expect.objectContaining({
+      pickupTime: '08:45', pickupContact: '0381415216', pickupNote: 'Demander la gardienne',
+      packages: [expect.objectContaining({ manualDeliveryFeeAriary: 2500, manualDeliveryFeeReason: 'Prix annoncé', deliveryComment: 'Appeler avant' })],
+    })))
+    expect(quotePrice).not.toHaveBeenCalled()
+  })
+
   it('revient à l’historique pour une demande depuis l’espace client', () => {
     const onCancel = vi.fn()
     render(<ClientDeliveryRequestForm accessToken="token" defaultPickup={defaultPickup} onCreated={vi.fn()} onCancel={onCancel} />)

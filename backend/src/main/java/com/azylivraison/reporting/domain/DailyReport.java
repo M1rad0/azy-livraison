@@ -130,7 +130,36 @@ public record DailyReport(
             Instant returnedToSenderAt,
             UUID replacementPackageId,
             LocalDate postponedToDate,
-            String replacementPickupLabel) {
+            String replacementPickupLabel,
+            String requestedDeliveryWindow,
+            String deliveryComment) {
+
+        public PackageLine(UUID packageId, UUID deliveryRequestId, int sequenceNumber, UUID ownerAccountId,
+                String clientDisplayName, String recipientName, String recipientContact, String pickupLabel,
+                String destinationLabel, String pricingZoneName, PackageOutcome outcome, UUID plannedCourierId,
+                String plannedCourierName, UUID actualCourierId, String actualCourierName,
+                long expectedAmountToCollectAriary, long actualAmountCollectedAriary, long appliedDeliveryFeeAriary,
+                long amountToRemitAriary, boolean mobileMoneyPaid, boolean faritra, Instant finalizedAt,
+                String outcomeNote, boolean returnedToSender, Instant returnedToSenderAt, UUID replacementPackageId,
+                LocalDate postponedToDate, String replacementPickupLabel) {
+            this(packageId, deliveryRequestId, sequenceNumber, ownerAccountId, clientDisplayName, recipientName,
+                    recipientContact, pickupLabel, destinationLabel, pricingZoneName, outcome, plannedCourierId,
+                    plannedCourierName, actualCourierId, actualCourierName, expectedAmountToCollectAriary,
+                    actualAmountCollectedAriary, appliedDeliveryFeeAriary, amountToRemitAriary, mobileMoneyPaid,
+                    faritra, finalizedAt, outcomeNote, returnedToSender, returnedToSenderAt, replacementPackageId,
+                    postponedToDate, replacementPickupLabel, null, null);
+        }
+
+        public String comment() {
+            if (deliveryComment == null || deliveryComment.isBlank()) return outcomeNote;
+            if (outcomeNote == null || outcomeNote.isBlank()) return deliveryComment;
+            return "Livraison : " + deliveryComment.strip() + "\nCompte rendu : " + outcomeNote.strip();
+        }
+
+        public String destinationWithWindow() {
+            return requestedDeliveryWindow == null || requestedDeliveryWindow.isBlank() ? destinationLabel
+                    : (destinationLabel == null ? "" : destinationLabel) + "\nCréneau : " + requestedDeliveryWindow;
+        }
 
         public PackageLine {
             Objects.requireNonNull(packageId, "packageId");

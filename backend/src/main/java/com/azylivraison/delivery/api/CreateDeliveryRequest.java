@@ -1,6 +1,7 @@
 package com.azylivraison.delivery.api;
 
 import java.time.LocalDate;
+import java.time.LocalTime;
 import java.util.List;
 
 import com.azylivraison.delivery.domain.DeliveryRequestKind;
@@ -14,7 +15,16 @@ public record CreateDeliveryRequest(
         DeliveryRequestKind requestKind,
         @jakarta.validation.constraints.NotNull @Valid ConfirmedLocationRequest pickup,
         Boolean saveAsDefaultPickup,
-        @NotEmpty @Size(max = 500) List<@Valid CreateDeliveryPackageRequest> packages) {
+        @NotEmpty @Size(max = 500) List<@Valid CreateDeliveryPackageRequest> packages,
+        LocalTime pickupTime,
+        @Size(max = 100) String pickupContact,
+        @Size(max = 2000) String pickupNote) {
+
+    public CreateDeliveryRequest(LocalDate requestedDate, DeliveryRequestKind requestKind,
+            ConfirmedLocationRequest pickup, Boolean saveAsDefaultPickup,
+            List<CreateDeliveryPackageRequest> packages) {
+        this(requestedDate, requestKind, pickup, saveAsDefaultPickup, packages, null, null, null);
+    }
 
     public CreateDeliveryRequest {
         requestKind = requestKind == null ? DeliveryRequestKind.NORMAL : requestKind;

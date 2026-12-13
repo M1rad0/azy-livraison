@@ -87,6 +87,7 @@ export interface ClientReportPackage {
   recipientContact: string
   pickupLabel: string
   destinationLabel: string
+  requestedDeliveryWindow?: string | null
   requestKind?: DeliveryRequestKind | null
   outcome: DeliveryPackageOutcome
   comment?: string | null
@@ -135,6 +136,7 @@ export interface DeliveryPackageRecord {
   amountToCollectAriary: number
   mobileMoneyPaid: boolean
   collectDeliveryFeeFromSeller?: boolean
+  deliveryComment?: string | null
   desiredDeliveryTime?: string | null
   desiredDeliveryEndTime?: string | null
   desiredDeliveryEndsNextDay?: boolean
@@ -145,6 +147,8 @@ export interface DeliveryPackageRecord {
   deliveryFeeAriary?: number | null
   calculatedDeliveryFeeAriary?: number | null
   finalDeliveryFeeAriary?: number | null
+  deliveryFeeOverrideReason?: string | null
+  deliveryFeeOverriddenAt?: string | null
   distanceFromCenterMeters?: number | null
   pricingDistanceMode?: PricingDistanceMode | null
   pricingZoneMaxDistanceMeters?: number | null
@@ -229,6 +233,9 @@ export interface DeliveryRequestRecord {
   createdByAdministration?: boolean
   requestedDate: string
   pickup: ClientLocation
+  pickupTime?: string | null
+  pickupContact?: string | null
+  pickupNote?: string | null
   capacity: CapacitySnapshot
   status: DeliveryRequestStatus
   version: number
@@ -245,6 +252,11 @@ export interface CreateDeliveryPackageInput {
   amountToCollectAriary: number
   mobileMoneyPaid: boolean
   collectDeliveryFeeFromSeller?: boolean
+  deliveryComment?: string
+  /** Administrator-only agreed fee; omitted for client requests. */
+  manualDeliveryFeeAriary?: number
+  manualDeliveryFeeReason?: string
+  clearManualDeliveryFee?: boolean
   weightKg?: number
   desiredDeliveryTime?: string
   desiredDeliveryEndTime?: string
@@ -263,6 +275,9 @@ export interface CreateDeliveryRequestInput {
   requestedDate: string
   requestKind?: DeliveryRequestKind
   pickup: ClientLocation
+  pickupTime?: string
+  pickupContact?: string
+  pickupNote?: string
   saveAsDefaultPickup: boolean
   packages: CreateDeliveryPackageInput[]
 }

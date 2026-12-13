@@ -141,6 +141,45 @@ class DailyReportXlsxRendererTest {
         }
     }
 
+    @Test
+    void clientWorkbookShowsRequestedWindowAndBothCommentsWithoutInternalCourierDetails() throws Exception {
+        byte[] result = renderer.renderForClient(
+                DailyReportTestFixture.withDeliveryInstructions(), DailyReportTestFixture.CLIENT_ONE_ID);
+        try (XSSFWorkbook workbook = new XSSFWorkbook(new ByteArrayInputStream(result))) {
+            Sheet report = workbook.getSheet("Rapport client");
+            Row delivered = rowWithValue(report, 0, "Mme Volana");
+            assertThat(delivered.getCell(2).getStringCellValue()).isEqualTo("Ivandry\nCréneau : 08:00-10:30");
+            assertThat(delivered.getCell(4).getStringCellValue()).isEqualTo(
+                    "Livraison : Portail bleu, appeler avant de sonner.\nCompte rendu : Montant ajusté avec le client.");
+            assertThat(delivered.getHeightInPoints()).isGreaterThanOrEqualTo(45);
+            assertThat(delivered.getCell(5).getNumericCellValue()).isEqualTo(40_000);
+            assertThat(delivered.getCell(6).getNumericCellValue()).isEqualTo(3_000);
+            assertThat(delivered.getCell(7).getNumericCellValue()).isEqualTo(37_000);
+            assertThat(workbook.getNumberOfSheets()).isEqualTo(1);
+            assertThat(sheetContains(report, "Hery")).isFalse();
+            assertThat(sheetContains(report, "Fara")).isFalse();
+            assertThat(sheetContains(report, "Maison Soa")).isFalse();
+            assertThat(sheetContains(report, "Plan")).isFalse();
+        }
+    }
+
+    @Test
+    void generalWorkbookKeepsRequestedWindowAndDeliveryCommentInTheirOwnColumns() throws Exception {
+        byte[] result = renderer.render(DailyReportTestFixture.withDeliveryInstructions());
+        try (XSSFWorkbook workbook = new XSSFWorkbook(new ByteArrayInputStream(result))) {
+            Sheet packages = workbook.getSheet("Colis");
+            Row delivered = rowWithValue(packages, 4, "Mme Volana");
+            assertThat(packages.getRow(0).getCell(25).getStringCellValue()).isEqualTo("Créneau demandé");
+            assertThat(packages.getRow(0).getCell(26).getStringCellValue()).isEqualTo("Commentaire de livraison");
+            assertThat(delivered.getCell(24).getStringCellValue()).isEqualTo("Montant ajusté avec le client.");
+            assertThat(delivered.getCell(25).getStringCellValue()).isEqualTo("08:00-10:30");
+            assertThat(delivered.getCell(26).getStringCellValue()).isEqualTo("Portail bleu, appeler avant de sonner.");
+            assertThat(delivered.getCell(13).getNumericCellValue()).isEqualTo(40_000);
+            assertThat(delivered.getCell(14).getNumericCellValue()).isEqualTo(3_000);
+            assertThat(delivered.getCell(15).getNumericCellValue()).isEqualTo(37_000);
+        }
+    }
+
     private Row rowWithValue(Sheet sheet, int column, String expected) {
         for (Row row : sheet) {
             if (row.getCell(column) != null && expected.equals(row.getCell(column).getStringCellValue())) {

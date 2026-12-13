@@ -72,6 +72,64 @@ describe('ExistingPackageActions', () => {
   })
   afterEach(() => { cleanup(); vi.resetAllMocks() })
 
+  it.each([
+    { administration: false, reportCorrection: false },
+    { administration: true, reportCorrection: false },
+    { administration: true, reportCorrection: true },
+  ])('efface explicitement un ancien commentaire de livraison (admin=$administration, compte rendu=$reportCorrection)', async ({ administration, reportCorrection }) => {
+    const source = { ...context(), reportCorrection }
+    source.item.deliveryComment = 'Ancienne instruction à supprimer'
+    render(<ExistingPackageActions context={source} accessToken="token" administration={administration} onSaved={vi.fn()} onClose={vi.fn()} />)
+    const props = dialogProps()
+    expect(props.initialValue.deliveryComment).toBe('Ancienne instruction à supprimer')
+    await act(async () => { await props.onSave({ ...props.initialValue, deliveryComment: '' }) })
+    const save = reportCorrection ? updateAdminDeliveryPackageReportDetails : administration ? updateAdminDeliveryPackage : updateDeliveryPackage
+    expect(save).toHaveBeenCalledWith('package-1', 7, expect.objectContaining({ deliveryComment: '' }), 'token')
+  })
+
+  it('laisse le client modifier les détails d’un colis manuel sans snapshot sans lui donner de contrôle sur le tarif', async () => {
+    const source = context()
+    source.item.finalDeliveryFeeAriary = 1500
+    source.item.deliveryFeeOverrideReason = 'Prix convenu hors zone'
+    source.item.deliveryComment = 'Avant modification'
+    render(<ExistingPackageActions context={source} accessToken="client-token" onSaved={vi.fn()} onClose={vi.fn()} />)
+    const props = dialogProps()
+    expect(props.lockedDeliveryFeeAriary).toBe(1500)
+    expect(props.allowManualFee).toBe(false)
+    expect(props.initialValue.manualDeliveryFeeAriary).toBeUndefined()
+    await act(async () => { await props.onSave({ ...props.initialValue, contact: '0321111111', deliveryComment: 'Après modification' }) })
+    const savedInput = vi.mocked(updateDeliveryPackage).mock.calls[0][2]
+    expect(savedInput).toMatchObject({ contact: '0321111111', deliveryComment: 'Après modification' })
+    expect(savedInput).not.toHaveProperty('manualDeliveryFeeAriary')
+    expect(savedInput).not.toHaveProperty('manualDeliveryFeeReason')
+    expect(savedInput).not.toHaveProperty('clearManualDeliveryFee')
+    expect(quoteDeliveryPrice).not.toHaveBeenCalled()
+    expect(quoteAdminDeliveryPrice).not.toHaveBeenCalled()
+  })
+
+  it('enregistre un tarif convenu admin et conserve le commentaire de livraison', async () => {
+    render(<ExistingPackageActions context={context()} accessToken="token" administration onSaved={vi.fn()} onClose={vi.fn()} />)
+    const props = dialogProps()
+    expect(props.allowManualFee).toBe(true)
+    await act(async () => { await props.onSave({ ...props.initialValue, manualDeliveryFeeAriary: '1500',
+      manualDeliveryFeeReason: ' Prix annoncé ', deliveryComment: ' Appeler avant ' }) })
+    expect(updateAdminDeliveryPackage).toHaveBeenCalledWith('package-1', 7, expect.objectContaining({
+      manualDeliveryFeeAriary: 1500, manualDeliveryFeeReason: 'Prix annoncé', deliveryComment: 'Appeler avant',
+    }), 'token')
+  })
+
+  it('peut supprimer explicitement l’écrasement tout en conservant le tarif manuel si le choix est inchangé', async () => {
+    const source = pricedContext()
+    source.item.finalDeliveryFeeAriary = 2500
+    source.item.deliveryFeeOverrideReason = 'Tarif annoncé'
+    render(<ExistingPackageActions context={source} accessToken="token" administration onSaved={vi.fn()} onClose={vi.fn()} />)
+    const props = dialogProps()
+    expect(props.initialValue.manualDeliveryFeeAriary).toBe('2500')
+    await act(async () => { await props.onSave({ ...props.initialValue, manualDeliveryFeeAriary: undefined,
+      manualDeliveryFeeReason: undefined, clearManualDeliveryFee: true }) })
+    expect(updateAdminDeliveryPackage).toHaveBeenCalledWith('package-1', 7, expect.objectContaining({ clearManualDeliveryFee: true }), 'token')
+  })
+
   it('modifie un colis client avec sa version attendue et conserve la fenêtre personnalisée libre', async () => {
     const onSaved = vi.fn()
     const onClose = vi.fn()
@@ -313,16 +371,17 @@ describe('ExistingPackageActions', () => {
     expect(quoteDeliveryPrice).not.toHaveBeenCalled()
   })
 
-  it('recalcule les composantes admin modifiées tout en conservant le tarif manuel final convenu', async () => {
+  it('ouvre le tarif convenu en mode manuel et calcule la grille seulement en revenant au mode automatique', async () => {
     const source = pricedContext()
     source.item.deliveryFeeOverriddenAt = '2026-11-15T08:00:00Z'
     source.item.finalDeliveryFeeAriary = 4000 // An explicit override can equal the old calculated fee.
     render(<ExistingPackageActions context={source} accessToken="admin-token" administration onSaved={vi.fn()} onClose={vi.fn()} />)
+    expect(dialogProps().initialValue.manualDeliveryFeeAriary).toBe('4000')
     const { destination, options } = initialQuoteInput()
     options.desiredDeliveryEndTime = '18:00'
     const signal = new AbortController().signal
 
-    expect(await dialogProps().quotePrice!(destination, signal, options)).toEqual({ ...currentQuote, deliveryFeeAriary: 4000, finalFeeOverridden: true })
+    expect(await dialogProps().quotePrice!(destination, signal, options)).toEqual(currentQuote)
     expect(quoteAdminDeliveryPrice).toHaveBeenCalledExactlyOnceWith('client-42', destination, 'NORMAL', 'admin-token', signal, options)
     expect(quoteDeliveryPrice).not.toHaveBeenCalled()
   })

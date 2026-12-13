@@ -223,6 +223,16 @@ describe('ClientReportsPanel', () => {
     expect(table.compareDocumentPosition(settlement as Node) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
+  it('affiche le créneau demandé sans ajouter les horaires estimés au rapport client', async () => {
+    vi.mocked(getClientReport).mockResolvedValue({ ...report, packages: report.packages.map((item, index) =>
+      ({ ...item, requestedDeliveryWindow: index === 0 ? '08:00-10:30' : 'Matin' })) })
+    render(<ClientReportsPanel accessToken="client-token" />)
+    fireEvent.click(await screen.findByRole('button', { name: /Ouvrir le rapport du .*24 août 2026/i }))
+    expect(await screen.findByText('Créneau demandé : 08:00-10:30')).toBeInTheDocument()
+    expect(screen.getByText('Créneau demandé : Matin')).toBeInTheDocument()
+    expect(screen.queryByText(/Passage prévu|Livreur|Heure estimée/)).not.toBeInTheDocument()
+  })
+
   it('exports the same report as a photo without losing PDF and Excel', async () => {
     render(<ClientReportsPanel accessToken="client-token" />)
     fireEvent.click(await screen.findByRole('button', { name: /Ouvrir le rapport du .*24 août 2026/i }))
