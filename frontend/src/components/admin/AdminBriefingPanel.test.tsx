@@ -86,6 +86,30 @@ describe('Briefing dispatch views and text', () => {
     expect(screen.getByRole('region', { name: 'Colis à livrer' })).toHaveTextContent('Commentaire : Appeler avant de sonner.')
   })
 
+  it('conserve les notes brutes dans les deux versions du briefing texte, sans les mélanger aux échanges', () => {
+    const draft = finalized()
+    const pickupNote = '  Matin  : appeler à l’entrée.\nSoir : aza adino.  '
+    const deliveryComment = '  Remettre à « Noro ».\nSonner  deux fois (lendemain).  '
+    draft.packages[0] = { ...draft.packages[0], pickupNote }
+    draft.packages[1] = { ...draft.packages[1], pickupNote, deliveryComment }
+    render(<DispatchBriefingView draft={draft} allowMessages />)
+    fireEvent.click(messageButton())
+    const french = (screen.getByRole('textbox') as HTMLTextAreaElement).value
+    expect(french).toContain(`\n   Note : ${pickupNote}`)
+    expect(french).toContain(`\n   Commentaire : ${deliveryComment}`)
+    expect(french.split('\n\nÉchanges :')[0]).not.toContain(deliveryComment)
+    expect(french.split('\n\nTa liste finale de colis :')[1]).not.toContain(pickupNote)
+    fireEvent.click(screen.getByRole('tab', { name: 'Malagasy' }))
+    const malagasy = (screen.getByRole('textbox') as HTMLTextAreaElement).value
+    expect(malagasy).toContain(`\n   Note : ${pickupNote}`)
+    expect(malagasy).toContain(`\n   Commentaire : ${deliveryComment}`)
+    expect(malagasy).not.toContain('Fanamarihana :')
+    expect(malagasy.split('\n\nFifanakalozana entana :')[0]).not.toContain(deliveryComment)
+    expect(malagasy.split('\n\nIreto avy ny livraisons ataonao :')[1]).not.toContain(pickupNote)
+    fireEvent.click(screen.getByRole('tab', { name: 'Français' }))
+    expect(screen.getByRole('textbox')).toHaveValue(french)
+  })
+
   it('shows money handovers to both couriers and invalidates messages when their instructions change', () => {
     const batch = payoutBatch()
     batch.courierTransfers = [{ id: 'cash-1', fromCourierAccountId: 'c2', fromCourierName: 'Jean',

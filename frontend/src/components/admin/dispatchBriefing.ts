@@ -57,6 +57,11 @@ function text(value?: string | null) {
   return value?.trim().replace(/\s+/g, ' ') ?? ''
 }
 
+/** User instructions are not translated or flattened; only blank notes are omitted. */
+function rawNote(value?: string | null) {
+  return value?.trim() ? value : undefined
+}
+
 function recipient(item: ManualPackage) {
   return text(item.recipientName) || 'Destinataire non renseigné'
 }
@@ -294,9 +299,10 @@ export function generateCourierBriefing(
     lines.push(`${index + 1}. ${text(pickup.location?.label) || labels.locationUnknown} — ${contacts.join(' ; ') || `${labels.sellerUnknown} — ${labels.sellerContactUnavailable}`} — ${packages.length} ${labels.packages}`)
     const notes = new Set<string>()
     for (const request of requests.values()) {
-      const info = [request.pickupTime ? `${language === 'fr' ? 'Heure indicative' : 'Ora kasaina'} : ${text(request.pickupTime).slice(0, 5)}` : '',
-        text(request.pickupNote) ? `${language === 'fr' ? 'Note' : 'Fanamarihana'} : ${text(request.pickupNote)}` : ''].filter(Boolean).join(' — ')
-      if (info) notes.add(`${sellers.size > 1 ? `${sender(request)} — ` : ''}${info}`)
+      const prefix = sellers.size > 1 ? `${sender(request)} — ` : ''
+      if (request.pickupTime) notes.add(`${prefix}${language === 'fr' ? 'Heure indicative' : 'Ora kasaina'} : ${text(request.pickupTime).slice(0, 5)}`)
+      const note = rawNote(request.pickupNote)
+      if (note) notes.add(`${prefix}Note : ${note}`)
     }
     for (const note of notes) lines.push(`   ${note}`)
     // Instruction only: neither the expected collection nor the financial report is recalculated here.
@@ -342,10 +348,11 @@ export function generateCourierBriefing(
     const details = [
       packageDescription(item, language),
       window ? `${labels.window} ${window}` : undefined,
-      text(item.deliveryComment) ? `${language === 'fr' ? 'Commentaire' : 'Fanamarihana'} : ${text(item.deliveryComment)}` : undefined,
     ].filter(Boolean)
     lines.push(`${index + 1}. ${details.join(' — ')}`)
     lines.push(`   ${packageAmounts(item, language).join(' · ')}`)
+    const comment = rawNote(item.deliveryComment)
+    if (comment) lines.push(`   Commentaire : ${comment}`)
   })
   const returns = pendingReturns.filter((item) => item.holderCourierId === briefing.courier.courierId)
   if (returns.length) {
