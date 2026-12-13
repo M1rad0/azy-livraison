@@ -493,7 +493,8 @@ describe('Briefing dispatch views and text', () => {
     const text = (await screen.findByRole('textbox')) as HTMLTextAreaElement
     expect(text.value).toContain('Versements à faire :\n- Vendeur Soa — MVola : 034 99 999 99 — Titulaire : Soa Rakoto — 25000 Ar')
     fireEvent.click(screen.getByRole('tab', { name: 'Malagasy' }))
-    expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toContain('Vola halefa :')
+    expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toContain('Vola atao versement :')
+    expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).not.toMatch(/Vola halefa|Vola alefa/)
   })
 
   it('limits individual payout lists to this courier and excludes already confirmed transfers', () => {

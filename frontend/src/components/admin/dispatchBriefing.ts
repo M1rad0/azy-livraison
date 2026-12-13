@@ -216,7 +216,7 @@ const BRIEFING_LABELS = {
     meet: 'Rencontre avec', and: ' et ', give: 'Donner à', take: 'Prendre chez',
     deliveries: 'Ta liste finale de colis :', noDeliveries: 'Aucune livraison.',
     contact: 'contact :', contactMissing: 'contact non renseigné',
-    parcelCost: 'coût du colis :', deliveryFee: 'frais de livraison :', totalWithDelivery: 'total avec frais de livraison :',
+    parcelCost: 'Prix :', deliveryFee: 'Frais :', totalWithDelivery: 'Total à récupérer :',
     amountUnavailable: 'indisponible', window: 'créneau :', sellerFee: 'Frais de livraison à récupérer chez le vendeur',
   },
   mg: {
@@ -228,7 +228,7 @@ const BRIEFING_LABELS = {
     meet: "Miona amin'i", and: ' sy ', give: "Omena an'i", take: "Alaina any amin'i",
     deliveries: 'Ireto avy ny livraisons ataonao :', noDeliveries: 'Tsy misy livraison.',
     contact: 'laharana :', contactMissing: 'laharana tsy voatondro',
-    parcelCost: "vidin'ny entana :", deliveryFee: 'frais de livraison :', totalWithDelivery: 'totaly misy frais de livraison :',
+    parcelCost: 'Prix :', deliveryFee: 'Frais :', totalWithDelivery: 'Total à récupérer :',
     amountUnavailable: 'tsy voatondro', window: 'fotoana :', sellerFee: "Frais de livraison alaina any amin'ny mpivarotra",
   },
 } as const
@@ -341,11 +341,11 @@ export function generateCourierBriefing(
       : formattedWindow
     const details = [
       packageDescription(item, language),
-      ...packageAmounts(item, language),
       window ? `${labels.window} ${window}` : undefined,
       text(item.deliveryComment) ? `${language === 'fr' ? 'Commentaire' : 'Fanamarihana'} : ${text(item.deliveryComment)}` : undefined,
     ].filter(Boolean)
     lines.push(`${index + 1}. ${details.join(' — ')}`)
+    lines.push(`   ${packageAmounts(item, language).join(' · ')}`)
   })
   const returns = pendingReturns.filter((item) => item.holderCourierId === briefing.courier.courierId)
   if (returns.length) {
@@ -376,7 +376,7 @@ export function generateCourierBriefing(
   }
   const pending = payouts.filter((payout) => payout.courierAccountId === briefing.courier.courierId && payout.status === 'PENDING')
   if (pending.length) {
-    lines.push('', language === 'mg' ? 'Vola halefa :' : 'Versements à faire :')
+    lines.push('', language === 'mg' ? 'Vola atao versement :' : 'Versements à faire :')
     for (const payout of pending) lines.push(`- ${text(payout.sellerName)} — ${text(payout.sellerPayoutOperator) || 'MVola'} : ${text(payout.sellerPayoutNumber)} — ${language === 'mg' ? 'Anarana' : 'Titulaire'} : ${text(payout.sellerPayoutAccountHolder) || '—'} — ${payout.amountAriary} Ar`)
   }
   return lines.join('\n')
