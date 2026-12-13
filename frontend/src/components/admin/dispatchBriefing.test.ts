@@ -57,6 +57,49 @@ describe('dispatch briefing model', () => {
     expect(text).toContain('Note : Entrée côté cour.')
   })
 
+  it.each(['fr', 'mg'] as const)('keeps pickup and delivery notes verbatim on their own lines in %s', (language) => {
+    const draft = allocatedFixture()
+    const pickupNote = '  Matin  Soir — entrée côté cour.\nAppeler « Rija » (lendemain).  '
+    const deliveryComment = '  Portail  bleu — laisser à l’étage.\nMatin / Soir : aza adino.  '
+    draft.packages[2] = { ...draft.packages[2], pickupTime: '07:45:00', pickupNote }
+    draft.packages[1] = { ...draft.packages[1], deliveryComment }
+    const original = structuredClone(draft)
+    const courier = buildDispatchBriefing(draft).couriers[1]
+    const text = generateCourierBriefing(courier, draft.serviceDate, undefined, language)
+    const exchangeHeading = language === 'fr' ? '\n\nÉchanges :' : '\n\nFifanakalozana entana :'
+    const deliveryHeading = language === 'fr' ? '\n\nTa liste finale de colis :' : '\n\nIreto avy ny livraisons ataonao :'
+    const [pickups, followingSections] = text.split(exchangeHeading)
+    const [exchanges, deliveries] = followingSections.split(deliveryHeading)
+    expect(pickups).toContain(`${language === 'fr' ? 'Heure indicative' : 'Ora kasaina'} : 07:45\n   Note : ${pickupNote}`)
+    expect(deliveries).toContain(`\n   Prix : 4000 Ar · Frais : 1000 Ar · Total à récupérer : 5000 Ar\n   Commentaire : ${deliveryComment}`)
+    expect(pickups).not.toContain(deliveryComment)
+    expect(exchanges).not.toContain(pickupNote)
+    expect(exchanges).not.toContain(deliveryComment)
+    expect(deliveries).not.toContain(pickupNote)
+    expect(text.split(`Note : ${pickupNote}`)).toHaveLength(2)
+    expect(text.split(`Commentaire : ${deliveryComment}`)).toHaveLength(2)
+    expect(text).not.toContain('Fanamarihana :')
+    expect(draft).toEqual(original)
+  })
+
+  it.each(['fr', 'mg'] as const)('omits absent and whitespace-only note labels in %s', (language) => {
+    for (const note of [undefined, null, '', '   ', '\n \t\n']) {
+      const draft = allocatedFixture()
+      draft.packages = draft.packages.map((item) => ({ ...item, pickupNote: note, deliveryComment: note }))
+      const messages = buildDispatchBriefing(draft).couriers.map((courier) => generateCourierBriefing(courier, draft.serviceDate, undefined, language))
+      expect(messages.join('\n')).not.toMatch(/Note :|Commentaire :|Fanamarihana :/)
+    }
+  })
+
+  it.each(['fr', 'mg'] as const)('keeps the seller distinction before raw notes at a shared pickup in %s', (language) => {
+    const draft = allocatedFixture()
+    draft.packages[0] = { ...draft.packages[0], ownerAccountId: 'seller-a', serviceClientName: 'Vendeur A', pickupNote: 'A  : portail rouge.\nMatin uniquement.' }
+    draft.packages[1] = { ...draft.packages[1], ownerAccountId: 'seller-b', serviceClientName: 'Vendeur B', pickupNote: 'B  : appeler avant.\nSoir uniquement.' }
+    const text = generateCourierBriefing(buildDispatchBriefing(draft).couriers[0], draft.serviceDate, undefined, language)
+    expect(text).toContain('Vendeur A — Note : A  : portail rouge.\nMatin uniquement.')
+    expect(text).toContain('Vendeur B — Note : B  : appeler avant.\nSoir uniquement.')
+  })
+
   it('sépare les retours des livraisons et nomme le vendeur avec des libellés seulement en FR et MG', () => {
     const draft = allocatedFixture()
     const courier = buildDispatchBriefing(draft).couriers[0]
@@ -243,7 +286,7 @@ describe('dispatch briefing model', () => {
     draft.packages[2].deliveryTimePreference = 'MORNING'
     const text = generateCourierBriefing(buildDispatchBriefing(draft).couriers[2], '2026-11-15')
     expect(text).toContain('Briefing du 15/11/2026 — Marie')
-    expect(text).toContain('Pharmacie du coin — contact : 034 11 222 33 — créneau : 08:30–11:45 — Commentaire : Portail bleu.\n   Prix : 1500 Ar · Frais : 3500 Ar · Total à récupérer : 5000 Ar')
+    expect(text).toContain('Pharmacie du coin — contact : 034 11 222 33 — créneau : 08:30–11:45\n   Prix : 1500 Ar · Frais : 3500 Ar · Total à récupérer : 5000 Ar\n   Commentaire : Portail bleu.')
     expect(text).toContain('créneau : Matin')
     expect(text).not.toMatch(/Lova|Rakoto|Boutique|Destinataire|Analamanga|Madagascar|SECRET MEETING PLACE|p1|c1|92|latitude|longitude/)
     expect(text.indexOf('Récupérations :')).toBeLessThan(text.indexOf('Échanges :'))
