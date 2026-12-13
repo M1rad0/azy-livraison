@@ -2,6 +2,7 @@ package com.azylivraison.delivery.api;
 
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalTime;
 import java.util.List;
 import java.util.UUID;
 
@@ -26,7 +27,10 @@ public record DeliveryRequestResponse(
         long version,
         Instant createdAt,
         Instant updatedAt,
-        List<DeliveryPackageResponse> packages) {
+        List<DeliveryPackageResponse> packages,
+        LocalTime pickupTime,
+        String pickupContact,
+        String pickupNote) {
 
     public static DeliveryRequestResponse from(StoredDeliveryRequest request) {
         return from(request, false);
@@ -63,6 +67,8 @@ public record DeliveryRequestResponse(
                                 || (deliveryPackage.status() == DeliveryPackageStatus.PENDING
                                     && deliveryPackage.finalOutcome() == null))
                         .map(DeliveryPackageResponse::from)
-                        .toList());
+                        .toList(), request.pickupTime(),
+                request.pickupContact() == null || request.pickupContact().isBlank()
+                        ? request.ownerPhone() : request.pickupContact(), request.pickupNote());
     }
 }

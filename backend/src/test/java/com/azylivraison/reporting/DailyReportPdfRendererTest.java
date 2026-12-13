@@ -21,6 +21,28 @@ class DailyReportPdfRendererTest {
     private final DailyReportPdfRenderer renderer = new DailyReportPdfRenderer();
 
     @Test
+    void showsRequestedWindowsAndInstructionsWithoutMixingThemWithEstimatedTimes() throws Exception {
+        byte[] result = renderer.renderForClient(DailyReportTestFixture.withDeliveryInstructions(),
+                DailyReportTestFixture.CLIENT_ONE_ID);
+        try (PDDocument document = Loader.loadPDF(result)) {
+            String text = new PDFTextStripper().getText(document).replaceAll("\\s+", " ");
+            assertThat(text).contains("08:00-10:30", "Portail bleu", "appeler avant de sonner")
+                    .doesNotContain("Livreur prévu", "Livreur réel", "Passage prévu");
+            String preview = System.getProperty("azy.pdf.preview.dir");
+            if (preview != null) {
+                java.nio.file.Path directory = java.nio.file.Path.of(preview);
+                java.nio.file.Files.createDirectories(directory);
+                java.nio.file.Files.write(directory.resolve("client-requested-windows.pdf"), result);
+                var imageRenderer = new org.apache.pdfbox.rendering.PDFRenderer(document);
+                for (int page = 0; page < document.getNumberOfPages(); page++) {
+                    javax.imageio.ImageIO.write(imageRenderer.renderImageWithDPI(page, 120), "PNG",
+                            directory.resolve("client-requested-windows-" + (page + 1) + ".png").toFile());
+                }
+            }
+        }
+    }
+
+    @Test
     void rendersAReadableGeneralPdfWithFinancialAndOperationalSections() throws Exception {
         byte[] result = renderer.render(DailyReportTestFixture.report());
 

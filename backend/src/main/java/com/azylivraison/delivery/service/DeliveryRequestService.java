@@ -33,6 +33,7 @@ import com.azylivraison.delivery.repository.DeliveryRequestRepository.Operationa
 import com.azylivraison.delivery.repository.DeliveryRequestRepository.QueueCounts;
 import com.azylivraison.pricing.domain.AdvancedPricingPolicy;
 import com.azylivraison.pricing.domain.AdvancedPricingQuote;
+import com.azylivraison.pricing.domain.DeliveryPricingSnapshot;
 import com.azylivraison.pricing.service.AdvancedPricingService;
 import com.azylivraison.pricing.service.PricingConfigurationException;
 import com.azylivraison.dailyworkflow.service.ClientClosureService;
@@ -68,6 +69,7 @@ public class DeliveryRequestService {
 
     @Transactional
     public DeliveryRequestResponse create(UUID ownerAccountId, CreateDeliveryRequest input) {
+        input.packages().forEach(item -> validateManualFee(item, false));
         if (input.requestKind() == DeliveryRequestKind.EXPRESS
                 && !repository.canCreateExpress(ownerAccountId)) {
             throw new ExpressDeliveryForbiddenException();
@@ -78,6 +80,7 @@ public class DeliveryRequestService {
     @Transactional
     public DeliveryRequestResponse createForAdministration(
             UUID ownerAccountId, UUID administratorAccountId, CreateDeliveryRequest input) {
+        input.packages().forEach(item -> validateManualFee(item, true));
         return create(ownerAccountId, administratorAccountId, input);
     }
 
@@ -114,7 +117,9 @@ public class DeliveryRequestService {
         Instant now = Instant.now();
         UUID requestId = UUID.randomUUID();
         ConfirmedLocation pickup = location(input.pickup());
-        AdvancedPricingPolicy pricingPolicy = pricingService.effectivePolicy(ownerAccountId, input.requestKind());
+        AdvancedPricingPolicy pricingPolicy = input.packages().stream()
+                .anyMatch(item -> item.manualDeliveryFeeAriary() == null)
+                ? pricingService.effectivePolicy(ownerAccountId, input.requestKind()) : null;
         List<StoredDeliveryPackage> packages = new ArrayList<>(requested);
         for (int index = 0; index < requested; index++) {
             packages.add(toPackage(
@@ -122,7 +127,7 @@ public class DeliveryRequestService {
                     index + 1,
                     input.packages().get(index),
                     pricingPolicy,
-                    now));
+                    settings.defaultPackageWeightKg(), actorAccountId, now));
         }
 
         StoredDeliveryRequest deliveryRequest = new StoredDeliveryRequest(
@@ -145,8 +150,11 @@ public class DeliveryRequestService {
                 0,
                 now,
                 now,
-                packages);
+                packages, input.pickupTime(), normalizeNullable(input.pickupContact()),
+                normalizeNullable(input.pickupNote()));
         repository.insert(deliveryRequest, actorAccountId);
+        packages.stream().filter(item -> item.deliveryFeeOverriddenAt() != null)
+                .forEach(item -> repository.recordManualDeliveryFeeChange(null, item, actorAccountId, now));
         if (input.saveAsDefaultPickup()) {
             repository.saveDefaultPickup(ownerAccountId, pickup, now);
         }
@@ -226,10 +234,11 @@ public class DeliveryRequestService {
     @Transactional
     public DeliveryRequestResponse updatePackage(UUID packageId, UUID ownerAccountId,
             UUID actorId, UpdateDeliveryPackageRequest input) {
-        repository.lockOperationalSettings(); // shared admission gate: always first
+        OperationalSettingsSnapshot settings = repository.lockOperationalSettings(); // shared admission gate: always first
         StoredDeliveryRequest request = mutableRequest(packageId, ownerAccountId, input.expectedVersion());
         StoredDeliveryPackage source = packageIn(request, packageId);
         CreateDeliveryPackageRequest packageInput = input.packageInput();
+        validateManualFee(packageInput, ownerAccountId == null);
         validateDesiredDeliveryTimes(List.of(packageInput), request.requestKind() == DeliveryRequestKind.EXPRESS);
         DeliveryTimeWindow window = window(packageInput);
         ConfirmedLocation destination = location(packageInput.destination());
@@ -241,24 +250,37 @@ public class DeliveryRequestService {
                     : source.weightSource() != PackageWeightSource.PROVIDED
                         || input.weightKg().compareTo(source.effectiveWeightKg()) != 0);
         Instant now = Instant.now();
-        StoredDeliveryPackage calculated = recalculate
+        boolean manualFee = input.manualDeliveryFeeAriary() != null;
+        boolean clearManualFee = Boolean.TRUE.equals(input.clearManualDeliveryFee());
+        boolean preserveManualFee = source.deliveryFeeOverriddenAt() != null && !clearManualFee;
+        StoredDeliveryPackage calculated = (recalculate || clearManualFee) && !manualFee && !preserveManualFee
                 ? toPackage(request.id(), source.sequenceNumber(), packageInput,
-                    pricingService.effectivePolicy(request.ownerAccountId(), request.requestKind()), now) : source;
+                    pricingService.effectivePolicy(request.ownerAccountId(), request.requestKind()),
+                    settings.defaultPackageWeightKg(), actorId, now) : source;
         StoredDeliveryPackage edited = new StoredDeliveryPackage(
                 source.id(), source.deliveryRequestId(), source.sequenceNumber(), normalize(input.recipientName()),
                 input.faritra(), destination, normalize(input.contact()), input.amountToCollectAriary(),
                 input.mobileMoneyPaid(), window.start(), calculated.pricingSnapshot(),
-                source.deliveryFeeOverriddenAt() != null ? source.finalDeliveryFeeAriary() : calculated.finalDeliveryFeeAriary(),
-                source.deliveryFeeOverrideReason(), source.deliveryFeeOverriddenAt(), source.deliveryFeeOverriddenByAccountId(),
-                source.deliveryFeeVersion(), calculated.effectiveWeightKg(), calculated.weightSource(), source.status(),
+                manualFee ? input.manualDeliveryFeeAriary()
+                        : preserveManualFee ? source.finalDeliveryFeeAriary() : calculated.finalDeliveryFeeAriary(),
+                manualFee ? normalizeNullable(input.manualDeliveryFeeReason())
+                        : clearManualFee ? null : source.deliveryFeeOverrideReason(),
+                manualFee ? now : clearManualFee ? null : source.deliveryFeeOverriddenAt(),
+                manualFee ? actorId : clearManualFee ? null : source.deliveryFeeOverriddenByAccountId(),
+                source.deliveryFeeVersion() + (manualFee || clearManualFee || !source.pricingSnapshot().equals(calculated.pricingSnapshot()) ? 1 : 0),
+                (manualFee || preserveManualFee) ? (input.weightKg() == null
+                        ? settings.defaultPackageWeightKg() : input.weightKg()) : calculated.effectiveWeightKg(),
+                input.weightKg() == null ? PackageWeightSource.DEFAULT_SETTING : PackageWeightSource.PROVIDED, source.status(),
                 source.unassignedReason(), source.finalOutcome(), source.actualCollectedAriary(), source.outcomeNote(),
                 source.outcomeRecordedAt(), source.outcomeRecordedByAccountId(), source.returnCompletedAt(),
                 source.returnCompletedByAccountId(), source.carriedForwardFromPackageId(), source.dispatchPlanId(),
                 source.priorityAt(), source.version(), source.createdAt(), now,
                 window.end(), window.preference(), true,
                 input.collectDeliveryFeeFromSeller() == null ? source.collectDeliveryFeeFromSeller()
-                        : input.collectDeliveryFeeFromSeller());
+                        : input.collectDeliveryFeeFromSeller(), input.deliveryComment() == null
+                            ? source.deliveryComment() : normalizeNullable(input.deliveryComment()));
         repository.updatePackage(source, edited, actorId, now);
+        if (manualFee || clearManualFee) repository.recordManualDeliveryFeeChange(source, edited, actorId, now);
         if (input.pickup() != null) {
             if (request.packages().stream().anyMatch(item -> !item.canEdit())) {
                 throw new DeliveryPackageConflictException("Le point de retrait de cette demande n'est plus modifiable.");
@@ -275,6 +297,10 @@ public class DeliveryRequestService {
     @Transactional
     public DeliveryRequestResponse updateReportDetails(UUID packageId, UUID actorId,
             UpdateDeliveryPackageRequest input) {
+        if (input.manualDeliveryFeeAriary() != null || input.manualDeliveryFeeReason() != null
+                || Boolean.TRUE.equals(input.clearManualDeliveryFee())) {
+            throw new InvalidDeliveryRequestException("Utilisez le bouton Tarif pour corriger les frais dans le compte rendu.");
+        }
         OperationalSettingsSnapshot settings = repository.lockOperationalSettings();
         if (input.pickup() != null) {
             throw new DeliveryPackageConflictException(
@@ -327,7 +353,8 @@ public class DeliveryRequestService {
                 source.returnCompletedByAccountId(), source.carriedForwardFromPackageId(), source.dispatchPlanId(),
                 source.priorityAt(), source.version(), source.createdAt(), now, window.end(), window.preference(), false,
                 input.collectDeliveryFeeFromSeller() == null ? source.collectDeliveryFeeFromSeller()
-                        : input.collectDeliveryFeeFromSeller());
+                        : input.collectDeliveryFeeFromSeller(), input.deliveryComment() == null
+                            ? source.deliveryComment() : normalizeNullable(input.deliveryComment()));
         // Descriptive corrections never recreate collections, outcomes, tariffs or routing assignments.
         repository.updatePackage(source, edited, actorId, now, "PACKAGE_DETAILS_CORRECTED_IN_REPORT");
         return repository.findById(request.id()).map(DeliveryRequestResponse::from)
@@ -363,12 +390,12 @@ public class DeliveryRequestService {
                 source.effectiveWeightKg(), source.weightSource(), DeliveryPackageStatus.PENDING, null,
                 null, null, null, null, null, null, null, source.id(), null, source.priorityAt(), 0, now, now,
                 source.desiredDeliveryEndTime(), source.deliveryTimePreference(), true,
-                source.collectDeliveryFeeFromSeller());
+                source.collectDeliveryFeeFromSeller(), source.deliveryComment());
         StoredDeliveryRequest rescheduled = new StoredDeliveryRequest(
                 newRequestId, request.ownerAccountId(), null, null, DeliveryRequestKind.NORMAL, null, actorId, target,
                 input.pickup() == null ? request.pickup() : location(input.pickup()),
                 settings.dailyPackageLimit(), current, 1, projected, false, false, DeliveryRequestStatus.PENDING,
-                0, now, now, List.of(clone));
+                0, now, now, List.of(clone), request.pickupTime(), request.pickupContact(), request.pickupNote());
         repository.insert(rescheduled, actorId);
         repository.copyParcelCustody(source.id(), newPackageId);
         repository.retireRescheduledPackage(source, newRequestId, newPackageId, target, actorId, now);
@@ -403,11 +430,14 @@ public class DeliveryRequestService {
             int sequence,
             CreateDeliveryPackageRequest input,
             AdvancedPricingPolicy pricingPolicy,
+            BigDecimal defaultWeightKg,
+            UUID actorAccountId,
             Instant now) {
         boolean providedWeight = input.weightKg() != null;
         ConfirmedLocation destination = location(input.destination());
         DeliveryTimeWindow window = window(input);
-        AdvancedPricingQuote pricing = pricingService.quote(
+        boolean manualFee = input.manualDeliveryFeeAriary() != null;
+        AdvancedPricingQuote pricing = manualFee ? null : pricingService.quote(
                 pricingPolicy, destination.latitude(), destination.longitude(), input.weightKg(),
                 window.start(), window.end(), window.preference(), destination.label(), destination.query());
         return new StoredDeliveryPackage(
@@ -421,13 +451,13 @@ public class DeliveryRequestService {
                 input.amountToCollectAriary(),
                 input.mobileMoneyPaid(),
                 window.start(),
-                pricing.toLegacySnapshot(),
-                pricing.deliveryFeeAriary(),
-                null,
-                null,
-                null,
-                0,
-                pricing.effectiveWeightKg(),
+                pricing == null ? DeliveryPricingSnapshot.absent() : pricing.toLegacySnapshot(),
+                manualFee ? input.manualDeliveryFeeAriary() : pricing.deliveryFeeAriary(),
+                manualFee ? normalizeNullable(input.manualDeliveryFeeReason()) : null,
+                manualFee ? now : null,
+                manualFee ? actorAccountId : null,
+                manualFee ? 1 : 0,
+                pricing == null ? (providedWeight ? input.weightKg() : defaultWeightKg) : pricing.effectiveWeightKg(),
                 providedWeight ? PackageWeightSource.PROVIDED : PackageWeightSource.DEFAULT_SETTING,
                 DeliveryPackageStatus.PENDING,
                 null,
@@ -445,7 +475,24 @@ public class DeliveryRequestService {
                 now,
                 now,
                 window.end(), window.preference(), true,
-                Boolean.TRUE.equals(input.collectDeliveryFeeFromSeller()));
+                Boolean.TRUE.equals(input.collectDeliveryFeeFromSeller()), normalizeNullable(input.deliveryComment()));
+    }
+
+    private void validateManualFee(CreateDeliveryPackageRequest input, boolean administrator) {
+        boolean clear = Boolean.TRUE.equals(input.clearManualDeliveryFee());
+        if (input.manualDeliveryFeeAriary() == null && input.manualDeliveryFeeReason() == null && !clear) return;
+        if (!administrator) {
+            throw new InvalidDeliveryRequestException("Seul un administrateur peut fixer un tarif manuel.");
+        }
+        if (clear) {
+            if (input.manualDeliveryFeeAriary() != null || input.manualDeliveryFeeReason() != null)
+                throw new InvalidDeliveryRequestException("Choisissez le tarif manuel ou le tarif calculé, pas les deux.");
+            return;
+        }
+        if (input.manualDeliveryFeeAriary() == null || input.manualDeliveryFeeAriary() < 0
+                || normalizeNullable(input.manualDeliveryFeeReason()) == null) {
+            throw new InvalidDeliveryRequestException("Indiquez un tarif manuel valide et son motif.");
+        }
     }
 
     private void validateDesiredDeliveryTimes(

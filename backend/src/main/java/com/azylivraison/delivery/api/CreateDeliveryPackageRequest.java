@@ -23,10 +23,24 @@ public record CreateDeliveryPackageRequest(
         @DecimalMin(value = "0", inclusive = false) @DecimalMax("9999999.999") BigDecimal weightKg,
         LocalTime desiredDeliveryEndTime,
         DeliveryTimePreference deliveryTimePreference,
-        Boolean collectDeliveryFeeFromSeller) {
+        Boolean collectDeliveryFeeFromSeller,
+        @PositiveOrZero Long manualDeliveryFeeAriary,
+        @Size(max = 1000) String manualDeliveryFeeReason,
+        @Size(max = 2000) String deliveryComment,
+        Boolean clearManualDeliveryFee) {
 
     public CreateDeliveryPackageRequest {
         collectDeliveryFeeFromSeller = Boolean.TRUE.equals(collectDeliveryFeeFromSeller);
+    }
+
+    public CreateDeliveryPackageRequest(String recipientName, Boolean faritra,
+            ConfirmedLocationRequest destination, String contact, Long amountToCollectAriary,
+            Boolean mobileMoneyPaid, LocalTime desiredDeliveryTime, BigDecimal weightKg,
+            LocalTime desiredDeliveryEndTime, DeliveryTimePreference deliveryTimePreference,
+            Boolean collectDeliveryFeeFromSeller) {
+        this(recipientName, faritra, destination, contact, amountToCollectAriary, mobileMoneyPaid,
+                desiredDeliveryTime, weightKg, desiredDeliveryEndTime, deliveryTimePreference,
+                collectDeliveryFeeFromSeller, null, null, null, null);
     }
 
     public CreateDeliveryPackageRequest(String recipientName, Boolean faritra,

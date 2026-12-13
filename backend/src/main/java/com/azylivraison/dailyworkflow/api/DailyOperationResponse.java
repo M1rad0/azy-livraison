@@ -172,7 +172,8 @@ public record DailyOperationResponse(
             LocalTime desiredDeliveryTime,
             LocalTime desiredDeliveryEndTime,
             DeliveryTimePreference deliveryTimePreference,
-            boolean desiredDeliveryEndsNextDay) {
+            boolean desiredDeliveryEndsNextDay,
+            LocalTime pickupTime, String pickupContact, String pickupNote, String deliveryComment) {
 
         static DailyPackageResponse from(DailyPackageRecord deliveryPackage) {
             return new DailyPackageResponse(
@@ -207,7 +208,9 @@ public record DailyOperationResponse(
                     deliveryPackage.desiredDeliveryTime(), deliveryPackage.desiredDeliveryEndTime(),
                     deliveryPackage.deliveryTimePreference(),
                     deliveryPackage.desiredDeliveryTime() != null && deliveryPackage.desiredDeliveryEndTime() != null
-                            && !deliveryPackage.desiredDeliveryEndTime().isAfter(deliveryPackage.desiredDeliveryTime()));
+                            && !deliveryPackage.desiredDeliveryEndTime().isAfter(deliveryPackage.desiredDeliveryTime()),
+                    deliveryPackage.pickupTime(), deliveryPackage.pickupContact(), deliveryPackage.pickupNote(),
+                    deliveryPackage.deliveryComment());
         }
     }
 }

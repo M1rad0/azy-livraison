@@ -112,23 +112,27 @@ public class DeliveryRequestRepository {
                     desired_delivery_time = ?, desired_delivery_end_time = ?, delivery_time_preference = ?,
                     effective_weight_kg = ?, weight_source = ?,
                     pricing_zone_id = ?, pricing_zone_name = ?, delivery_fee_ariary = ?,
-                    final_delivery_fee_ariary = ?, distance_from_center_meters = ?, pricing_distance_mode = ?,
+                    final_delivery_fee_ariary = ?, delivery_fee_override_reason = ?,
+                    delivery_fee_overridden_at = ?, delivery_fee_overridden_by_account_id = ?,
+                    distance_from_center_meters = ?, pricing_distance_mode = ?,
                     pricing_zone_max_distance_meters = ?, pricing_policy_version = ?, pricing_policy_id = ?,
                     base_delivery_fee_ariary = ?, weight_surcharge_ariary = ?, time_surcharge_ariary = ?,
-                    delivery_fee_version = delivery_fee_version + ?, version = version + 1, updated_at = ?
+                    delivery_fee_version = ?, version = version + 1, updated_at = ?
                 WHERE id = ? AND version = ? AND cancelled_before_processing_at IS NULL
                 """, edited.recipientName(), edited.faritra(), edited.destination().label(), edited.destination().query(),
                 edited.destination().latitude(), edited.destination().longitude(), edited.contact(),
                 edited.amountToCollectAriary(), edited.mobileMoneyPaid(), edited.collectDeliveryFeeFromSeller(), edited.desiredDeliveryTime(),
                 edited.desiredDeliveryEndTime(), edited.deliveryTimePreference().name(),
                 edited.effectiveWeightKg(), edited.weightSource().name(), price.pricingZoneId(), price.pricingZoneName(),
-                price.deliveryFeeAriary(), edited.finalDeliveryFeeAriary(), price.distanceFromCenterMeters(),
+                price.deliveryFeeAriary(), edited.finalDeliveryFeeAriary(), edited.deliveryFeeOverrideReason(),
+                timestamp(edited.deliveryFeeOverriddenAt()), edited.deliveryFeeOverriddenByAccountId(), price.distanceFromCenterMeters(),
                 price.distanceMode() == null ? null : price.distanceMode().name(), price.pricingZoneMaxDistanceMeters(),
                 price.pricingPolicyVersion(), price.pricingPolicyId(), price.baseDeliveryFeeAriary(),
                 price.weightSurchargeAriary(), price.timeSurchargeAriary(),
-                source.pricingSnapshot().equals(price) ? 0 : 1, timestamp(now), source.id(), source.version());
+                edited.deliveryFeeVersion(), timestamp(now), source.id(), source.version());
         if (changed != 1) throw new com.azylivraison.delivery.service.DeliveryPackageConflictException(
                 "Le colis a été modifié entre-temps. Actualisez la liste avant de continuer.");
+        updateDeliveryComment(edited.id(), edited.deliveryComment());
         jdbcTemplate.update("UPDATE delivery_request SET version = version + 1, updated_at = ? WHERE id = ?",
                 timestamp(now), source.deliveryRequestId());
         insertEvent(source.deliveryRequestId(), source.id(), eventType,
@@ -141,6 +145,21 @@ public class DeliveryRequestRepository {
                         + ",\"finalFeeAriary\":" + edited.finalDeliveryFeeAriary()
                         + ",\"previousCollectDeliveryFeeFromSeller\":" + source.collectDeliveryFeeFromSeller()
                         + ",\"collectDeliveryFeeFromSeller\":" + edited.collectDeliveryFeeFromSeller() + "}", now);
+    }
+
+    /** Fee override audit shares the enclosing admission/edit transaction; no collection is posted. */
+    public void recordManualDeliveryFeeChange(StoredDeliveryPackage source, StoredDeliveryPackage edited,
+            UUID actorId, Instant now) {
+        jdbcTemplate.update("""
+                INSERT INTO delivery_fee_change_event (
+                    id, delivery_package_id, fee_version, change_mode,
+                    calculated_fee_ariary, previous_final_fee_ariary, new_final_fee_ariary,
+                    reason, actor_account_id, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """, UUID.randomUUID(), edited.id(), edited.deliveryFeeVersion(),
+                edited.deliveryFeeOverriddenAt() == null ? "CALCULATED" : "MANUAL",
+                edited.pricingSnapshot().deliveryFeeAriary(), source == null ? null : source.finalDeliveryFeeAriary(),
+                edited.finalDeliveryFeeAriary(), edited.deliveryFeeOverrideReason(), actorId, timestamp(now));
     }
 
     public void updatePickup(UUID requestId, UUID editedPackageId, ConfirmedLocation pickup, Instant now) {
@@ -242,6 +261,8 @@ public class DeliveryRequestRepository {
         for (StoredDeliveryPackage deliveryPackage : request.packages()) {
             insertPackage(deliveryPackage);
         }
+        jdbcTemplate.update("UPDATE delivery_request SET pickup_time = ?, pickup_contact = ?, pickup_note = ? WHERE id = ?",
+                request.pickupTime(), clean(request.pickupContact()), clean(request.pickupNote()), request.id());
         insertEvent(request.id(), null, "DELIVERY_REQUEST_CREATED", null,
                 request.status().name(), actorAccountId,
                 "{\"packageCount\":" + request.packages().size()
@@ -514,6 +535,8 @@ public class DeliveryRequestRepository {
                 timestamp(deliveryPackage.priorityAt()), deliveryPackage.version(),
                 Timestamp.from(deliveryPackage.createdAt()), Timestamp.from(deliveryPackage.updatedAt()),
                 deliveryPackage.collectDeliveryFeeFromSeller());
+        jdbcTemplate.update("UPDATE delivery_package SET delivery_comment = ? WHERE id = ?",
+                clean(deliveryPackage.deliveryComment()), deliveryPackage.id());
     }
 
     private void insertEvent(
@@ -552,7 +575,8 @@ public class DeliveryRequestRepository {
                             request.pickup(), request.capacityLimitSnapshot(), request.capacityCurrentSnapshot(),
                             request.capacityRequestedSnapshot(), request.capacityProjectedSnapshot(),
                             request.capacityOverflowWarning(), request.capacityOverflowAccepted(), effectiveStatus,
-                            request.version(), request.createdAt(), request.updatedAt(), packages);
+                            request.version(), request.createdAt(), request.updatedAt(), packages,
+                            request.pickupTime(), request.pickupContact(), request.pickupNote());
                 })
                 .toList();
     }
@@ -609,7 +633,8 @@ public class DeliveryRequestRepository {
                 resultSet.getLong("version"),
                 resultSet.getTimestamp("created_at").toInstant(),
                 resultSet.getTimestamp("updated_at").toInstant(),
-                List.of());
+                List.of(), resultSet.getObject("pickup_time", java.time.LocalTime.class),
+                resultSet.getString("pickup_contact"), resultSet.getString("pickup_note"));
     }
 
     private StoredDeliveryPackage mapPackage(ResultSet resultSet, int rowNumber) throws SQLException {
@@ -670,7 +695,8 @@ public class DeliveryRequestRepository {
                 resultSet.getObject("desired_delivery_end_time", java.time.LocalTime.class),
                 DeliveryTimePreference.valueOf(resultSet.getString("delivery_time_preference")),
                 resultSet.getBoolean("can_edit"),
-                resultSet.getBoolean("collect_delivery_fee_from_seller"));
+                resultSet.getBoolean("collect_delivery_fee_from_seller"),
+                resultSet.getString("delivery_comment"));
     }
 
     private Long nullableLong(ResultSet resultSet, String column) throws SQLException {
@@ -694,6 +720,23 @@ public class DeliveryRequestRepository {
 
     private Timestamp timestamp(Instant value) {
         return value == null ? null : Timestamp.from(value);
+    }
+
+    private String clean(String value) { return value == null || value.isBlank() ? null : value.strip(); }
+
+    public void updateDeliveryComment(UUID packageId, String comment) {
+        jdbcTemplate.update("UPDATE delivery_package SET delivery_comment = ? WHERE id = ?", clean(comment), packageId);
+    }
+
+    public void updatePickupDetails(UUID requestId, long expectedVersion, java.time.LocalTime time,
+            String contact, String note, UUID actor, Instant now) {
+        int changed = jdbcTemplate.update("""
+                UPDATE delivery_request SET pickup_time = ?, pickup_contact = ?, pickup_note = ?,
+                    version = version + 1, updated_at = ? WHERE id = ? AND version = ?
+                """, time, clean(contact), clean(note), timestamp(now), requestId, expectedVersion);
+        if (changed != 1) throw new com.azylivraison.delivery.service.DeliveryPackageConflictException(
+                "La demande a changé. Actualisez-la avant de continuer.");
+        insertEvent(requestId, null, "PICKUP_DETAILS_EDITED", null, null, actor, "{}", now);
     }
 
     public record OperationalSettingsSnapshot(int dailyPackageLimit, BigDecimal defaultPackageWeightKg) {

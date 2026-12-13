@@ -111,15 +111,15 @@ public final class DailyReportXlsxRenderer {
             rowIndex++;
             for (PackageLine item : packages) {
                 Row row = sheet.createRow(rowIndex++);
-                int estimatedCommentLines = item.outcomeNote() == null
+                int estimatedCommentLines = item.comment() == null
                         ? 1
-                        : Math.max(1, (item.outcomeNote().strip().length() + 54) / 55);
-                row.setHeightInPoints(Math.min(390, Math.max(30, estimatedCommentLines * 15)));
+                        : Math.max(1, (item.comment().strip().length() + 54) / 55);
+                row.setHeightInPoints(Math.min(390, Math.max(item.requestedDeliveryWindow() == null ? 30 : 45, estimatedCommentLines * 15)));
                 text(row, 0, item.recipientName(), styles.body);
                 text(row, 1, item.recipientContact(), styles.body);
-                text(row, 2, item.destinationLabel(), styles.body);
+                text(row, 2, item.destinationWithWindow(), styles.body);
                 text(row, 3, clientOutcomeLabel(item), styles.body);
-                text(row, 4, item.outcomeNote(), styles.body);
+                text(row, 4, item.comment(), styles.body);
                 money(row, 5, item.actualAmountCollectedAriary(), styles.money);
                 money(row, 6, item.appliedDeliveryFeeAriary(), styles.money);
                 money(row, 7, item.amountToRemitAriary(), styles.money);
@@ -269,7 +269,7 @@ public final class DailyReportXlsxRenderer {
             "Destination", "Zone", "État final", "Livreur prévu", "Livreur réel",
             "Montant prévu (Ar)", "Récupéré (Ar)",
             "Frais appliqués (Ar)", "À reverser (Ar)", "Mobile Money (informatif)", "Faritra",
-            "Finalisé le", "Retour", "Retourné le", "Nouveau colis", "Reporté au", "Nouveau retrait", "Note"
+            "Finalisé le", "Retour", "Retourné le", "Nouveau colis", "Reporté au", "Nouveau retrait", "Note", "Créneau demandé", "Commentaire de livraison"
         };
         header(sheet, styles, headers);
         int rowIndex = 1;
@@ -301,11 +301,13 @@ public final class DailyReportXlsxRenderer {
                     styles.identifier);
             text(row, column++, item.postponedToDate() == null ? null : DATE.format(item.postponedToDate()), styles.body);
             text(row, column++, item.replacementPickupLabel(), styles.body);
-            text(row, column, item.outcomeNote(), styles.body);
+            text(row, column++, item.outcomeNote(), styles.body);
+            text(row, column++, item.requestedDeliveryWindow(), styles.body);
+            text(row, column, item.deliveryComment(), styles.body);
         }
         finishTable(sheet, headers.length, rowIndex,
                 new int[] {38, 38, 7, 25, 25, 18, 28, 30, 18, 16, 22, 22, 18, 18, 20, 18, 24, 11, 20,
-                    21, 20, 38, 16, 28, 34});
+                    21, 20, 38, 16, 28, 34, 24, 40});
     }
 
     private static String actualCourierLabel(PackageLine item) {
