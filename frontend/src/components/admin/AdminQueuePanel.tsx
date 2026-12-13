@@ -21,6 +21,7 @@ import { formatOneHourWindow } from '../../deliveryWindows'
 import { ConfirmDialog } from '../ConfirmDialog'
 import { Button } from '../Button'
 import { ExistingPackageActions, type EditablePackageContext } from '../ExistingPackageActions'
+import { AdminPickupDetailsDialog } from './AdminPickupDetailsDialog'
 import {
   antananarivoToday,
   formatAriary,
@@ -64,6 +65,7 @@ export function AdminQueuePanel({
   const [cancelling, setCancelling] = useState(false)
   const [actionError, setActionError] = useState<string>()
   const [packageAction, setPackageAction] = useState<EditablePackageContext>()
+  const [pickupToEdit, setPickupToEdit] = useState<DeliveryRequest>()
   const pendingPackages = requests.flatMap((request) => request.packages)
     .filter((deliveryPackage) => deliveryPackage.status === 'PENDING' && !deliveryPackage.finalOutcome)
   const clientCount = new Set(requests.map((request) => request.ownerAccountId)).size
@@ -204,7 +206,9 @@ export function AdminQueuePanel({
 
                 <div className="admin-pickup-summary">
                   <MapPin aria-hidden="true" />
-                  <div><small>Point de retrait</small><strong>{locationLabel(request.pickup)}</strong></div>
+                  <div><small>Point de retrait{request.pickupTime ? ` · ${request.pickupTime.slice(0, 5)}` : ''}</small><strong>{locationLabel(request.pickup)}</strong>
+                    {request.pickupContact && <small>{request.pickupContact}</small>}{request.pickupNote && <small>{request.pickupNote}</small>}</div>
+                  {accessToken && <Button tone="admin" variant="secondary" size="small" onClick={() => setPickupToEdit(request)}><Pencil aria-hidden="true" />Consignes</Button>}
                 </div>
 
                 <div className="admin-package-table" role="table" aria-label={`Colis de ${request.ownerDisplayName}`}>
@@ -262,6 +266,7 @@ export function AdminQueuePanel({
       )}
 
       {packageAction && accessToken && <ExistingPackageActions context={packageAction} accessToken={accessToken} administration onSaved={onReload} onClose={() => setPackageAction(undefined)} />}
+      {pickupToEdit && accessToken && <AdminPickupDetailsDialog request={pickupToEdit} accessToken={accessToken} onSaved={onReload} onClose={() => setPickupToEdit(undefined)} />}
       {packageToCancel && (
         <ConfirmDialog
           title="Annuler ce colis ?"

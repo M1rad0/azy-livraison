@@ -15,6 +15,62 @@ function allocatedFixture(): ManualDispatchDraft {
 }
 
 describe('dispatch briefing model', () => {
+  it('ne remet jamais les retours courants ou déjà terminés dans les livraisons et échanges', () => {
+    const draft = allocatedFixture()
+    draft.packages = draft.packages.map((item) => ({ ...item, finalOutcome: 'RETURN_TO_SENDER' }))
+    const model = buildDispatchBriefing(draft)
+    expect(model.warnings).toEqual([])
+    expect(model.transfers).toEqual([])
+    for (const courier of model.couriers) {
+      expect(courier.pickups).toEqual([])
+      expect(courier.deliveries).toEqual([])
+      expect(courier.give).toEqual([])
+      expect(courier.take).toEqual([])
+    }
+  })
+  it('rappelle au détenteur de ramener le colis sans réinventer une récupération vendeur', () => {
+    const draft = allocatedFixture()
+    draft.packages = draft.packages.map((item) => item.packageId === 'p1' ? { ...item, heldByCourierId: 'c1',
+      destination: { ...item.destination, label: 'Portail bleu', query: 'Adresse détaillée, Tana, Madagascar' },
+      deliveryComment: 'Appeler avant de sonner.' } : item)
+    const model = buildDispatchBriefing(draft)
+    const giver = model.couriers.find((item) => item.courier.courierId === 'c1')!
+    const receiver = model.couriers.find((item) => item.courier.courierId === 'c3')!
+    expect(giver.pickups.flatMap((item) => item.packages).some((item) => item.packageId === 'p1')).toBe(false)
+    expect(generateCourierBriefing(giver, draft.serviceDate)).toContain('Ramener le colis : Portail bleu')
+    const text = generateCourierBriefing(receiver, draft.serviceDate)
+    expect(receiver.deliveries.some((item) => item.packageId === 'p1')).toBe(true)
+    expect(text).toContain('Prendre chez Baptiste')
+    expect(text).toContain('Commentaire : Appeler avant de sonner.')
+    expect(text).not.toContain('Adresse détaillée')
+    expect(text).not.toContain('Ramener le colis')
+  })
+
+  it('utilise le contact de récupération, son heure indicative et sa note sans les confondre avec le commentaire colis', () => {
+    const draft = allocatedFixture()
+    draft.packages = draft.packages.map((item) => ({ ...item, pickupTime: '07:45:00', pickupContact: '0381415216', pickupNote: 'Entrée côté cour.' }))
+    const courier = buildDispatchBriefing(draft).couriers[0]
+    const text = generateCourierBriefing(courier, draft.serviceDate, { [draft.packages[0].ownerAccountId]: '0340000000' })
+    expect(text).toContain('contact vendeur : 0381415216')
+    expect(text).not.toContain('0340000000')
+    expect(text).toContain('Heure indicative : 07:45')
+    expect(text).toContain('Note : Entrée côté cour.')
+  })
+
+  it('sépare les retours des livraisons et nomme le vendeur avec des libellés seulement en FR et MG', () => {
+    const draft = allocatedFixture()
+    const courier = buildDispatchBriefing(draft).couriers[0]
+    const returns = [{ packageId: 'old-return', holderCourierId: 'c1', ownerAccountId: 's1', sellerName: 'Boutique Soa', sellerContact: '0381415216',
+      pickup: { ...draft.packages[0].pickup, label: 'Dépôt Soa', query: 'Adresse trop longue, Madagascar' },
+      destination: { ...draft.packages[0].destination, label: 'Portail bleu' } }]
+    const fr = generateCourierBriefing(courier, draft.serviceDate, undefined, 'fr', [], [], returns)
+    expect(fr).toContain('Colis à retourner :\n- Ramener le colis : Portail bleu — retourner au point de récupération Dépôt Soa — client : Boutique Soa — contact : 0381415216')
+    expect(fr.split('Colis à retourner :')[0]).not.toContain('Portail bleu')
+    expect(fr).not.toContain('Adresse trop longue')
+    expect(generateCourierBriefing(courier, draft.serviceDate, undefined, 'mg', [], [], returns)).toContain('Entana haverina :')
+    expect(generateCourierBriefing(buildDispatchBriefing(draft).couriers[1], draft.serviceDate, undefined, 'fr', [], [], returns)).not.toContain('Colis à retourner :')
+  })
+
   it('briefs giver and receiver in both languages before the unique seller payment', () => {
     const draft = allocatedFixture()
     const [baptiste, jean, marie] = buildDispatchBriefing(draft).couriers

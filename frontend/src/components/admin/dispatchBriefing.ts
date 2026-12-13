@@ -39,6 +39,20 @@ export interface DispatchBriefing {
 
 export type BriefingLanguage = 'fr' | 'mg'
 
+export interface BriefingReturn {
+  packageId: string
+  holderCourierId: string
+  holderCourierName?: string
+  ownerAccountId: string
+  sellerName: string
+  sellerContact?: string | null
+  pickup: ManualPackage['pickup']
+  recipientName?: string
+  destination: ManualPackage['destination']
+  contact?: string
+  deliveryComment?: string | null
+}
+
 function text(value?: string | null) {
   return value?.trim().replace(/\s+/g, ' ') ?? ''
 }
@@ -52,7 +66,16 @@ function sender(item: ManualPackage) {
 }
 
 /** Builds a read-only view; incomplete historical snapshots produce warnings, not invented assignments. */
-export function buildDispatchBriefing(draft: ManualDispatchDraft): DispatchBriefing {
+export function buildDispatchBriefing(input: ManualDispatchDraft): DispatchBriefing {
+  // A parcel awaiting its return (or already returned) is not a new delivery.
+  // Outstanding returns come from the dedicated, live pending-returns endpoint.
+  const returnIds = new Set(input.packages.filter((item) => item.finalOutcome === 'RETURN_TO_SENDER').map((item) => item.packageId))
+  const pickups = input.pickups.map((item) => ({ ...item, packageIds: item.packageIds.filter((id) => !returnIds.has(id)) }))
+    .filter((item) => item.packageIds.length > 0)
+  const pickupIds = new Set(pickups.map((item) => item.id))
+  const draft = returnIds.size ? { ...input, packages: input.packages.filter((item) => !returnIds.has(item.packageId)),
+    pickups, collections: input.collections.filter((item) => pickupIds.has(item.pickupId)),
+    deliveries: input.deliveries.filter((item) => !returnIds.has(item.packageId)) } : input
   const warnings = new Set<string>()
   const courierById = new Map<string, ManualDraftCourier>()
   for (const courier of draft.couriers) {
@@ -169,7 +192,7 @@ export function buildDispatchBriefing(draft: ManualDispatchDraft): DispatchBrief
         const pickup = pickupById.get(id)!
         const packages = pickup.packageIds.map((packageId) => packageById.get(packageId)!)
         return { pickup, packages, clients: [...new Set(packages.map(sender))] }
-      }),
+      }).filter((item) => item.packages.length > 0),
       give: transfers.filter((transfer) => transfer.fromCourierId === courier.courierId).map((transfer) => ({
         courierId: transfer.toCourierId, courierName: transfer.toCourierName, packages: transfer.packages,
       })),
@@ -246,24 +269,36 @@ export function generateCourierBriefing(
   language: BriefingLanguage = 'fr',
   payouts: ReadonlyArray<{ courierAccountId: string; sellerName: string; sellerPayoutNumber?: string | null; sellerPayoutAccountHolder?: string | null; sellerPayoutOperator?: string | null; amountAriary: number; status: string }> = [],
   courierTransfers: ReadonlyArray<{ fromCourierAccountId: string; fromCourierName: string; toCourierAccountId: string; toCourierName: string; amountAriary: number; status: string }> = [],
+  pendingReturns: ReadonlyArray<BriefingReturn> = [],
 ): string {
   const labels = BRIEFING_LABELS[language]
   const lines = [`${labels.header} ${displayDate(serviceDate)} — ${text(briefing.courier.name) || labels.courierUnknown}`, '', labels.pickups]
   if (briefing.pickups.length === 0) lines.push(labels.noPickups)
   briefing.pickups.forEach(({ pickup, packages }, index) => {
     const sellers = new Map<string, ManualPackage>()
+    const requests = new Map<string, ManualPackage>()
     for (const item of packages) {
       if (!sellers.has(item.ownerAccountId)) sellers.set(item.ownerAccountId, item)
+      const requestKey = `${item.deliveryRequestId}:${item.ownerAccountId}`
+      if (!requests.has(requestKey)) requests.set(requestKey, item)
     }
-    const contacts = [...sellers.values()].map((item) => {
-      const available = sellerContacts && Object.hasOwn(sellerContacts, item.ownerAccountId)
-      const contact = available ? text(sellerContacts[item.ownerAccountId]) : ''
+    const contacts = [...new Set([...requests.values()].map((item) => {
+      const override = text(item.pickupContact)
+      const available = Boolean(override) || (sellerContacts && Object.hasOwn(sellerContacts, item.ownerAccountId))
+      const contact = override || (available ? text(sellerContacts?.[item.ownerAccountId]) : '')
       const contactLabel = available
         ? contact ? `${labels.sellerContact} ${contact}` : labels.sellerContactMissing
         : labels.sellerContactUnavailable
       return `${text(item.serviceClientName) || labels.sellerUnknown} — ${contactLabel}`
-    })
+    }))]
     lines.push(`${index + 1}. ${text(pickup.location?.label) || labels.locationUnknown} — ${contacts.join(' ; ') || `${labels.sellerUnknown} — ${labels.sellerContactUnavailable}`} — ${packages.length} ${labels.packages}`)
+    const notes = new Set<string>()
+    for (const request of requests.values()) {
+      const info = [request.pickupTime ? `${language === 'fr' ? 'Heure indicative' : 'Ora kasaina'} : ${text(request.pickupTime).slice(0, 5)}` : '',
+        text(request.pickupNote) ? `${language === 'fr' ? 'Note' : 'Fanamarihana'} : ${text(request.pickupNote)}` : ''].filter(Boolean).join(' — ')
+      if (info) notes.add(`${sellers.size > 1 ? `${sender(request)} — ` : ''}${info}`)
+    }
+    for (const note of notes) lines.push(`   ${note}`)
     // Instruction only: neither the expected collection nor the financial report is recalculated here.
     for (const seller of sellers.values()) {
       const sellerFeePackages = packages.filter((item) => item.ownerAccountId === seller.ownerAccountId && item.collectDeliveryFeeFromSeller)
@@ -272,6 +307,13 @@ export function generateCourierBriefing(
       sellerFeePackages.forEach((item) => lines.push(`   - ${packageDescription(item, language)}`))
     }
   })
+
+  const held = new Map([...briefing.deliveries, ...briefing.give.flatMap((exchange) => exchange.packages)]
+    .filter((item) => item.heldByCourierId === briefing.courier.courierId).map((item) => [item.packageId, item]))
+  if (held.size) {
+    lines.push('', language === 'fr' ? 'Colis déjà chez toi :' : 'Entana efa any aminao :')
+    for (const item of held.values()) lines.push(`- ${language === 'fr' ? 'Ramener le colis' : 'Ento ny entana'} : ${packageDescription(item, language)}`)
+  }
 
   lines.push('', labels.exchanges)
   const peers = new Map([...briefing.give, ...briefing.take].map((exchange) => [exchange.courierId, exchange.courierName]))
@@ -301,9 +343,17 @@ export function generateCourierBriefing(
       packageDescription(item, language),
       ...packageAmounts(item, language),
       window ? `${labels.window} ${window}` : undefined,
+      text(item.deliveryComment) ? `${language === 'fr' ? 'Commentaire' : 'Fanamarihana'} : ${text(item.deliveryComment)}` : undefined,
     ].filter(Boolean)
     lines.push(`${index + 1}. ${details.join(' — ')}`)
   })
+  const returns = pendingReturns.filter((item) => item.holderCourierId === briefing.courier.courierId)
+  if (returns.length) {
+    lines.push('', language === 'fr' ? 'Colis à retourner :' : 'Entana haverina :')
+    for (const item of returns) lines.push(language === 'fr'
+      ? `- Ramener le colis : ${text(item.destination.label) || labels.locationUnknown} — retourner au point de récupération ${text(item.pickup.label) || labels.locationUnknown} — client : ${text(item.sellerName) || labels.sellerUnknown}${text(item.sellerContact) ? ` — contact : ${text(item.sellerContact)}` : ''}`
+      : `- Ento ny entana : ${text(item.destination.label) || labels.locationUnknown} — averina any amin'ny fakana entana ${text(item.pickup.label) || labels.locationUnknown} — mpanjifa : ${text(item.sellerName) || labels.sellerUnknown}${text(item.sellerContact) ? ` — laharana : ${text(item.sellerContact)}` : ''}`)
+  }
   const cashInstructions = courierTransfers.filter((transfer) => transfer.status === 'PENDING'
     && (transfer.fromCourierAccountId === briefing.courier.courierId || transfer.toCourierAccountId === briefing.courier.courierId))
   if (cashInstructions.length) {

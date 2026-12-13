@@ -9,6 +9,7 @@ import { LocationPicker } from './LocationPicker'
 import { Button } from './Button'
 import { PhoneInput } from './PhoneInput'
 import { isValidPhoneNumber, normalizePhoneNumber, PHONE_NUMBER_ERROR } from '../phone'
+import { AdminDeliveryFeeFields } from './admin/AdminDeliveryFeeDialog'
 
 export interface ClientPackageDraft {
   localId: string
@@ -19,6 +20,10 @@ export interface ClientPackageDraft {
   amountToCollectAriary: string
   mobileMoneyPaid: boolean
   collectDeliveryFeeFromSeller?: boolean
+  deliveryComment?: string
+  manualDeliveryFeeAriary?: string
+  manualDeliveryFeeReason?: string
+  clearManualDeliveryFee?: boolean
   weightKg: string
   desiredDeliveryTime: string
   desiredDeliveryEndTime?: string
@@ -33,6 +38,16 @@ export function packageWindowInput(value: ClientPackageDraft) {
   if (preference === 'MORNING' || preference === 'AFTERNOON') return { deliveryTimePreference: preference }
   return value.desiredDeliveryTime ? { deliveryTimePreference: 'CUSTOM' as const, desiredDeliveryTime: value.desiredDeliveryTime,
     desiredDeliveryEndTime: value.desiredDeliveryEndTime || endOfOneHourWindow(value.desiredDeliveryTime) } : {}
+}
+
+export function packageManualFeeInput(value: ClientPackageDraft) {
+  return value.manualDeliveryFeeAriary !== undefined
+    ? { manualDeliveryFeeAriary: Number(value.manualDeliveryFeeAriary), manualDeliveryFeeReason: value.manualDeliveryFeeReason?.trim() }
+    : value.clearManualDeliveryFee ? { clearManualDeliveryFee: true } : {}
+}
+
+export function packageDeliveryFee(value: ClientPackageDraft): number | undefined {
+  return value.manualDeliveryFeeAriary !== undefined ? Number(value.manualDeliveryFeeAriary) : value.pricingQuote?.deliveryFeeAriary
 }
 
 export function emptyClientPackage(localId: string): ClientPackageDraft {
@@ -80,6 +95,8 @@ export function ClientPackageDialog({
   packageNumber,
   requestKind = 'NORMAL',
   geocodingClientAccountId,
+  allowManualFee = false,
+  lockedDeliveryFeeAriary,
   quotePrice,
   reportCorrection = false,
   headerContent,
@@ -94,6 +111,9 @@ export function ClientPackageDialog({
   packageNumber: number
   requestKind?: DeliveryRequestKind
   geocodingClientAccountId?: string
+  allowManualFee?: boolean
+  /** Existing admin-agreed fee: visible but never sent as a client-controlled price. */
+  lockedDeliveryFeeAriary?: number
   reportCorrection?: boolean
   headerContent?: ReactNode
   dialogTitle?: string
@@ -113,6 +133,10 @@ export function ClientPackageDialog({
   const [quoteBusy, setQuoteBusy] = useState(false)
   const [quoteError, setQuoteError] = useState<{ message: string; outside: boolean }>()
   const [saving, setSaving] = useState(false)
+  const manualFee = allowManualFee && !reportCorrection && value.manualDeliveryFeeAriary !== undefined
+  const lockedFee = !allowManualFee && !reportCorrection && typeof lockedDeliveryFeeAriary === 'number'
+    && Number.isSafeInteger(lockedDeliveryFeeAriary) && lockedDeliveryFeeAriary >= 0 ? lockedDeliveryFeeAriary : undefined
+  const pricingReadOnly = lockedFee !== undefined
   const expressMinimum = nextMinuteInAntananarivo()
   const requireFutureWindow = requestKind === 'EXPRESS' && !reportCorrection
   const preference = value.deliveryTimePreference ?? (value.desiredDeliveryTime ? 'CUSTOM' : 'NONE')
@@ -137,7 +161,7 @@ export function ClientPackageDialog({
   }, [onClose, saving])
 
   useEffect(() => {
-    if (reportCorrection) {
+    if (reportCorrection || manualFee || pricingReadOnly) {
       setQuoteBusy(false)
       setQuoteError(undefined)
       return
@@ -184,7 +208,7 @@ export function ClientPackageDialog({
     })
 
     return () => controller.abort()
-  }, [accessToken, packageNumber, quotePrice, reportCorrection, requestKind, value.destination.latitude, value.destination.longitude, value.destination.label, value.destination.destinationQuery, value.weightKg, value.desiredDeliveryTime, value.desiredDeliveryEndTime, value.deliveryTimePreference])
+  }, [accessToken, packageNumber, quotePrice, reportCorrection, manualFee, pricingReadOnly, requestKind, value.destination.latitude, value.destination.longitude, value.destination.label, value.destination.destinationQuery, value.weightKg, value.desiredDeliveryTime, value.desiredDeliveryEndTime, value.deliveryTimePreference])
 
   async function save() {
     if (saving) return
@@ -208,11 +232,19 @@ export function ClientPackageDialog({
       setError('Confirmez le lieu de livraison sur la carte.')
       return
     }
-    if (!reportCorrection && quoteBusy) {
+    if (manualFee && (!value.manualDeliveryFeeAriary?.trim() || !Number.isSafeInteger(Number(value.manualDeliveryFeeAriary)) || Number(value.manualDeliveryFeeAriary) < 0)) {
+      setError('Indiquez un tarif final valide, en ariary entiers.')
+      return
+    }
+    if (manualFee && !value.manualDeliveryFeeReason?.trim()) {
+      setError('Indiquez pourquoi le tarif annoncé diffère du tarif calculé.')
+      return
+    }
+    if (!reportCorrection && !manualFee && !pricingReadOnly && quoteBusy) {
       setError('Attendez le calcul du tarif de livraison.')
       return
     }
-    if (!reportCorrection && !value.pricingQuote) {
+    if (!reportCorrection && !manualFee && !pricingReadOnly && !value.pricingQuote) {
       setError(quoteError?.message ?? 'Cette destination ne se trouve dans aucune zone couverte.')
       return
     }
@@ -244,6 +276,10 @@ export function ClientPackageDialog({
       importWarning: undefined,
       importResolvedPlace: undefined,
       recipientName: value.recipientName.trim(),
+      deliveryComment: value.deliveryComment?.trim(),
+      manualDeliveryFeeAriary: manualFee ? value.manualDeliveryFeeAriary : undefined,
+      manualDeliveryFeeReason: manualFee ? value.manualDeliveryFeeReason?.trim() : undefined,
+      clearManualDeliveryFee: allowManualFee && !reportCorrection && !manualFee ? value.clearManualDeliveryFee : undefined,
       contact: normalizePhoneNumber(value.contact),
       destination: {
         ...value.destination,
@@ -316,7 +352,7 @@ export function ClientPackageDialog({
               value={value.destination}
               title="Lieu de livraison"
               description="Recherchez une adresse, un quartier ou un point de repère à Madagascar."
-              searchOptions={{
+              searchOptions={manualFee || pricingReadOnly ? undefined : {
                 purpose: 'DESTINATION',
                 requestKind,
                 ...(geocodingClientAccountId ? { clientAccountId: geocodingClientAccountId } : {}),
@@ -330,14 +366,27 @@ export function ClientPackageDialog({
                 },
               })}
             />
-            {quoteBusy && (
+            {allowManualFee && !reportCorrection && <AdminDeliveryFeeFields mode={manualFee ? 'MANUAL' : 'CALCULATED'}
+              calculatedFee={value.pricingQuote?.deliveryFeeAriary} manualFee={value.manualDeliveryFeeAriary ?? ''} reason={value.manualDeliveryFeeReason ?? ''}
+              onModeChange={(mode) => setValue((current) => ({ ...current,
+                manualDeliveryFeeAriary: mode === 'MANUAL' ? current.manualDeliveryFeeAriary ?? String(current.pricingQuote?.deliveryFeeAriary ?? '') : undefined,
+                manualDeliveryFeeReason: mode === 'MANUAL' ? current.manualDeliveryFeeReason ?? '' : undefined,
+                clearManualDeliveryFee: mode === 'CALCULATED',
+              }))}
+              onManualFeeChange={(fee) => setValue((current) => ({ ...current, manualDeliveryFeeAriary: fee }))}
+              onReasonChange={(reason) => setValue((current) => ({ ...current, manualDeliveryFeeReason: reason }))} />}
+            {pricingReadOnly && <div className="client-pricing-preview is-agreed" role="status">
+              <BadgeDollarSign aria-hidden="true" /><div><small>Tarif convenu conservé</small>
+                <strong>{lockedFee.toLocaleString('fr-MG')} Ar de livraison</strong></div>
+            </div>}
+            {quoteBusy && !manualFee && !pricingReadOnly && (
               <div className="client-pricing-preview is-loading" role="status">
                 <LoaderCircle className="spin" aria-hidden="true" />
                 <div><strong>Calcul du tarif…</strong><small>La destination est comparée aux zones couvertes.</small></div>
               </div>
             )}
             {reportCorrection && <p className="client-field-help">{pricingNotice ?? 'Le tarif enregistré est conservé. Pour l’ajuster, utilisez l’action Tarif du compte rendu.'}</p>}
-            {!reportCorrection && !quoteBusy && value.pricingQuote && (
+            {!reportCorrection && !manualFee && !pricingReadOnly && !quoteBusy && value.pricingQuote && (
               <div className="client-pricing-preview is-covered" role="status">
                 <BadgeDollarSign aria-hidden="true" />
                 <div>
@@ -353,13 +402,19 @@ export function ClientPackageDialog({
                 </div>
               </div>
             )}
-            {!quoteBusy && quoteError && (
+            {!manualFee && !pricingReadOnly && !quoteBusy && quoteError && (
               <div className="client-pricing-preview is-uncovered" role="alert">
                 <TriangleAlert aria-hidden="true" />
                 <div><strong>{quoteError.outside ? 'Zone non couverte' : 'Tarif indisponible'}</strong><small>{quoteError.message}</small></div>
               </div>
             )}
           </div>
+
+          <label className="client-field">
+            <span>Commentaire pour la livraison · facultatif</span>
+            <textarea rows={3} maxLength={1000} value={value.deliveryComment ?? ''} placeholder="Ex. Appeler avant d’arriver, entrée côté pharmacie"
+              onChange={(event) => setValue({ ...value, deliveryComment: event.target.value })} />
+          </label>
 
           <div className="client-package-details">
             <div className="client-package-details__values client-package-details__section" role="group" aria-label="Montant et poids">
@@ -450,7 +505,7 @@ export function ClientPackageDialog({
 
         <footer className="client-modal-footer">
           <Button variant="secondary" disabled={saving} onClick={onClose}>Annuler</Button>
-          <Button disabled={saving || (!reportCorrection && (quoteBusy || (confirmed(value.destination) && !value.pricingQuote)))} onClick={() => void save()}>{saving ? <LoaderCircle className="spin" aria-hidden="true" /> : <Check aria-hidden="true" />}{saving ? 'Enregistrement…' : saveLabel}</Button>
+          <Button disabled={saving || (!reportCorrection && !manualFee && !pricingReadOnly && (quoteBusy || (confirmed(value.destination) && !value.pricingQuote)))} onClick={() => void save()}>{saving ? <LoaderCircle className="spin" aria-hidden="true" /> : <Check aria-hidden="true" />}{saving ? 'Enregistrement…' : saveLabel}</Button>
         </footer>
       </section>
     </div>,

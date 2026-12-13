@@ -22,6 +22,78 @@ vi.mock('./LocationPicker', () => ({
 }))
 
 describe('ClientPackageDialog', () => {
+  const validPackage = () => ({ ...emptyClientPackage('manual'), recipientName: 'Miora', contact: '0340000000',
+    destination: { label: 'Bureau', latitude: -18.9, longitude: 47.52 }, amountToCollectAriary: '25000' })
+
+  it('enregistre un tarif manuel admin et un commentaire sans devis ni service de couverture', async () => {
+    const quotePrice = vi.fn().mockRejectedValue(new Error('Service de tarif indisponible'))
+    const onSave = vi.fn()
+    render(<ClientPackageDialog accessToken="admin-token" allowManualFee initialValue={{ ...validPackage(),
+      manualDeliveryFeeAriary: '0', manualDeliveryFeeReason: ' Geste commercial ' }} packageNumber={1}
+      quotePrice={quotePrice} onSave={onSave} onClose={vi.fn()} />)
+    fireEvent.change(screen.getByLabelText('Commentaire pour la livraison · facultatif'), { target: { value: ' Appeler en arrivant ' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Enregistrer le colis' }))
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith(expect.objectContaining({
+      manualDeliveryFeeAriary: '0', manualDeliveryFeeReason: 'Geste commercial', deliveryComment: 'Appeler en arrivant',
+    })))
+    expect(quotePrice).not.toHaveBeenCalled()
+    expect(quoteDeliveryPrice).not.toHaveBeenCalled()
+  })
+
+  it.each(['', '-1', '1.5', '9007199254740992'])('refuse un tarif manuel invalide : %s', (manualDeliveryFeeAriary) => {
+    const onSave = vi.fn()
+    render(<ClientPackageDialog accessToken="admin-token" allowManualFee initialValue={{ ...validPackage(),
+      manualDeliveryFeeAriary, manualDeliveryFeeReason: 'Tarif convenu' }} packageNumber={1} onSave={onSave} onClose={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Enregistrer le colis' }))
+    expect(screen.getByRole('alert')).toHaveTextContent('tarif final valide')
+    expect(onSave).not.toHaveBeenCalled()
+  })
+
+  it('exige un motif pour le tarif manuel puis permet de revenir au calcul normal', async () => {
+    const quotePrice = vi.fn().mockResolvedValue({ pricingZoneId: 'z', pricingZoneName: 'Centre', deliveryFeeAriary: 3000,
+      distanceFromCenterMeters: 500, pricingZoneMaxDistanceMeters: 3000, pricingPolicyVersion: 1, distanceMode: 'AIR_DISTANCE' })
+    const onSave = vi.fn()
+    render(<ClientPackageDialog accessToken="admin-token" allowManualFee initialValue={{ ...validPackage(),
+      manualDeliveryFeeAriary: '4500' }} packageNumber={1} quotePrice={quotePrice} onSave={onSave} onClose={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Enregistrer le colis' }))
+    expect(screen.getByRole('alert')).toHaveTextContent('pourquoi le tarif')
+    expect(quotePrice).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('radio', { name: /Tarif calculé/ }))
+    await waitFor(() => expect(screen.getByText(/3\s000 Ar de livraison/)).toBeInTheDocument())
+    fireEvent.click(screen.getByRole('button', { name: 'Enregistrer le colis' }))
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ clearManualDeliveryFee: true,
+      manualDeliveryFeeAriary: undefined, manualDeliveryFeeReason: undefined })))
+  })
+
+  it('ne propose jamais de tarif manuel dans l’interface client', async () => {
+    const quotePrice = vi.fn().mockResolvedValue({ pricingZoneId: 'z', pricingZoneName: 'Centre', deliveryFeeAriary: 3000,
+      distanceFromCenterMeters: 500, pricingZoneMaxDistanceMeters: 3000, pricingPolicyVersion: 1, distanceMode: 'AIR_DISTANCE' })
+    const onSave = vi.fn()
+    render(<ClientPackageDialog accessToken="client-token" initialValue={{ ...validPackage(), manualDeliveryFeeAriary: '0',
+      manualDeliveryFeeReason: 'Tentative' }} packageNumber={1} quotePrice={quotePrice} onSave={onSave} onClose={vi.fn()} />)
+    expect(screen.queryByRole('radio', { name: /Écrasement manuel/ })).not.toBeInTheDocument()
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Enregistrer le colis' })).toBeEnabled())
+    fireEvent.click(screen.getByRole('button', { name: 'Enregistrer le colis' }))
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ manualDeliveryFeeAriary: undefined, manualDeliveryFeeReason: undefined })))
+    expect(quotePrice).toHaveBeenCalledOnce()
+  })
+
+  it.each([0, 2500])('permet au client de modifier un colis au tarif convenu immuable %s Ar sans devis de zone', async (lockedFee) => {
+    const quotePrice = vi.fn().mockRejectedValue(new Error('Zone non couverte'))
+    const onSave = vi.fn()
+    render(<ClientPackageDialog accessToken="client-token" initialValue={{ ...validPackage(), deliveryComment: 'Ancienne consigne' }}
+      lockedDeliveryFeeAriary={lockedFee} packageNumber={1} quotePrice={quotePrice} onSave={onSave} onClose={vi.fn()} />)
+    expect(screen.getByText('Tarif convenu conservé')).toBeInTheDocument()
+    expect(screen.queryByRole('radio', { name: /Écrasement manuel/ })).not.toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('Contact client'), { target: { value: '0321111111' } })
+    fireEvent.change(screen.getByLabelText('Commentaire pour la livraison · facultatif'), { target: { value: '' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Enregistrer le colis' }))
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ contact: '0321111111', deliveryComment: '',
+      manualDeliveryFeeAriary: undefined, manualDeliveryFeeReason: undefined, clearManualDeliveryFee: undefined })))
+    expect(quotePrice).not.toHaveBeenCalled()
+    expect(quoteDeliveryPrice).not.toHaveBeenCalled()
+  })
+
   it('refuse un contact incomplet avant l’enregistrement du colis', () => {
     const onSave = vi.fn()
     render(<ClientPackageDialog accessToken="token" initialValue={{ ...emptyClientPackage('p'), recipientName: 'Miora', contact: '034' }} packageNumber={1} onSave={onSave} onClose={vi.fn()} />)

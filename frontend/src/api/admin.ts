@@ -54,6 +54,7 @@ export interface DeliveryPackage {
   amountToCollectAriary: number
   mobileMoneyPaid: boolean
   collectDeliveryFeeFromSeller?: boolean
+  deliveryComment?: string | null
   desiredDeliveryTime?: string | null
   desiredDeliveryEndTime?: string | null
   desiredDeliveryEndsNextDay?: boolean
@@ -101,6 +102,9 @@ export interface DeliveryRequest {
   createdByAdministration: boolean
   requestedDate: string
   pickup: ConfirmedLocation
+  pickupTime?: string | null
+  pickupContact?: string | null
+  pickupNote?: string | null
   capacity: {
     limit: number
     current: number
@@ -480,6 +484,9 @@ export interface DailyOperationPackage {
   requestKind?: DeliveryRequestKind
   requestedDate: string
   pickup: ConfirmedLocation
+  pickupTime?: string | null
+  pickupContact?: string | null
+  pickupNote?: string | null
   sequenceNumber: number
   recipientName: string
   faritra: boolean
@@ -488,6 +495,7 @@ export interface DailyOperationPackage {
   amountToCollectAriary: number
   mobileMoneyPaid: boolean
   collectDeliveryFeeFromSeller?: boolean
+  deliveryComment?: string | null
   desiredDeliveryTime?: string | null
   desiredDeliveryEndTime?: string | null
   desiredDeliveryEndsNextDay?: boolean
@@ -985,6 +993,9 @@ export function createAdminDeliveryRequest(
     requestedDate: string
     requestKind: DeliveryRequestKind
     pickup: ConfirmedLocation
+    pickupTime?: string
+    pickupContact?: string
+    pickupNote?: string
     saveAsDefaultPickup: boolean
     packages: Array<{
       recipientName: string
@@ -994,6 +1005,10 @@ export function createAdminDeliveryRequest(
       amountToCollectAriary: number
       mobileMoneyPaid: boolean
       collectDeliveryFeeFromSeller?: boolean
+      deliveryComment?: string
+      manualDeliveryFeeAriary?: number
+      manualDeliveryFeeReason?: string
+      clearManualDeliveryFee?: boolean
       weightKg?: number
       desiredDeliveryTime?: string
       desiredDeliveryEndTime?: string
@@ -1040,6 +1055,13 @@ export function quoteAdminDeliveryPrice(
 
 export function updateAdminDeliveryPackage(packageId: string, expectedVersion: number, input: CreateDeliveryPackageInput, accessToken: string) {
   return adminRequest<DeliveryRequest>(`delivery-packages/${encodeURIComponent(packageId)}`, accessToken,
+    jsonRequest('PUT', { expectedVersion, ...input }))
+}
+
+export function updateAdminPickupDetails(requestId: string, expectedVersion: number, input: {
+  pickupTime?: string; pickupContact?: string; pickupNote?: string
+}, accessToken: string) {
+  return adminRequest<DeliveryRequest>(`delivery-requests/${encodeURIComponent(requestId)}/pickup-details`, accessToken,
     jsonRequest('PUT', { expectedVersion, ...input }))
 }
 

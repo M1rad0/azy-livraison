@@ -724,7 +724,8 @@
 }
 
 .client-field input,
-.client-field select {
+.client-field select,
+.client-field textarea {
   width: 100%;
   min-width: 0;
   min-height: 3rem;
@@ -737,11 +738,16 @@
 }
 
 .client-field input:focus,
-.client-field select:focus {
+.client-field select:focus,
+.client-field textarea:focus {
   background: #fff;
   border-color: var(--coral);
   box-shadow: 0 0 0 4px rgba(244, 91, 11, 0.12);
 }
+
+.client-field textarea { resize: vertical; line-height: 1.5; }
+.pickup-details-fields { margin-top: 1rem; }
+.pickup-details-fields > .client-field:last-child { grid-column: 1 / -1; }
 
 .client-field select:not(:disabled) {
   cursor: pointer;
@@ -975,6 +981,7 @@
 .client-pricing-preview.is-uncovered { color: #8f342c; background: #fff0ee; border-color: #f3c5c0; }
 .client-pricing-preview.is-uncovered > svg { color: #c64c40; }
 .client-pricing-preview.is-loading { background: #f8fafb; border-color: var(--line); }
+.client-pricing-preview.is-agreed { background: #f8fafb; border-color: var(--line); }
 
 .client-check-card {
   display: flex;

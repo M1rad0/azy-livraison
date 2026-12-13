@@ -146,6 +146,60 @@ describe('AdminDailyOperationsPanel', () => {
     vi.unstubAllGlobals()
   })
 
+  it('affiche le libellé et seulement deux éléments de position dans le compte rendu', async () => {
+    vi.stubGlobal('fetch', dayFetch(dayFixture({ ...packageFixture,
+      destination: { label: 'Portail bleu', query: 'Analakely, Antananarivo, Analamanga, Madagascar', latitude: -18.91, longitude: 47.52 },
+      deliveryComment: 'Appeler devant le portail',
+    })))
+    render(<AdminDailyOperationsPanel accessToken="admin-token" date="2026-08-24" couriers={couriers} onDateChange={vi.fn()} onOpenDispatch={vi.fn()} onChanged={vi.fn()} />)
+    expect(await screen.findByText('Portail bleu')).toBeInTheDocument()
+    expect(screen.getByText('Analakely, Antananarivo')).toBeInTheDocument()
+    expect(screen.queryByText(/Analamanga|Madagascar/)).not.toBeInTheDocument()
+    expect(screen.getByText('Commentaire : Appeler devant le portail')).toBeInTheDocument()
+  })
+
+  it('modifie les consignes de récupération avec la version de la demande et actualise le compte rendu', async () => {
+    let operationDay = dayFixture({ ...packageFixture, pickupTime: '08:00:00', pickupContact: '0381415216', pickupNote: 'Ancienne consigne' })
+    const request: DeliveryRequest = {
+      id: 'request-1', ownerAccountId: 'account-1', ownerDisplayName: 'Boutique Soa', ownerPhone: '0340000000',
+      requestedDate: '2026-08-24', requestKind: 'NORMAL', createdByAdministration: false,
+      pickup: packageFixture.pickup, pickupTime: '08:00:00', pickupContact: '0381415216', pickupNote: 'Ancienne consigne',
+      status: 'DISPATCHED', version: 8, createdAt: '2026-08-23T12:00:00Z', updatedAt: '2026-08-24T05:00:00Z',
+      capacity: { limit: 30, current: 1, requested: 1, projected: 1, warning: false, accepted: true }, packages: [],
+    }
+    const fetchMock = vi.fn().mockImplementation((input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input)
+      if (url === '/api/admin/delivery-requests/request-1') return Promise.resolve(jsonResponse(request))
+      if (url === '/api/admin/delivery-requests/request-1/pickup-details') {
+        const saved = JSON.parse(String(init?.body)) as { pickupTime: string; pickupContact: string; pickupNote: string }
+        operationDay = dayFixture({ ...operationDay.packages[0], ...saved })
+        return Promise.resolve(jsonResponse({ ...request, ...saved, version: 9 }))
+      }
+      if (url.endsWith('/client-closures')) return Promise.resolve(jsonResponse(closureFixture(operationDay)))
+      if (url === '/api/admin/delivery-days/2026-08-24') return Promise.resolve(jsonResponse(operationDay))
+      throw new Error(`Appel inattendu : ${url}`)
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    const onChanged = vi.fn()
+    render(<AdminDailyOperationsPanel accessToken="admin-token" date="2026-08-24" couriers={couriers} onDateChange={vi.fn()} onOpenDispatch={vi.fn()} onChanged={onChanged} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Récupération' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Consignes de récupération' })
+    expect(fetchMock).toHaveBeenCalledWith('/api/admin/delivery-requests/request-1', expect.objectContaining({
+      headers: expect.objectContaining({ Authorization: 'Bearer admin-token' }),
+    }))
+    expect(within(dialog).getByLabelText('Heure de récupération · facultatif')).toHaveValue('08:00')
+    fireEvent.change(within(dialog).getByLabelText('Heure de récupération · facultatif'), { target: { value: '10:15' } })
+    fireEvent.change(within(dialog).getByLabelText('Numéro à appeler au retrait · facultatif'), { target: { value: '0321111111' } })
+    fireEvent.change(within(dialog).getByLabelText('Note de récupération · facultatif'), { target: { value: ' Sonner à la porte arrière ' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Enregistrer les consignes' }))
+    await waitFor(() => expect(onChanged).toHaveBeenCalledOnce())
+    expect(fetchMock).toHaveBeenCalledWith('/api/admin/delivery-requests/request-1/pickup-details', expect.objectContaining({
+      method: 'PUT', body: JSON.stringify({ expectedVersion: 8, pickupTime: '10:15', pickupContact: '0321111111', pickupNote: 'Sonner à la porte arrière' }),
+    }))
+    expect(fetchMock.mock.calls.filter(([url]) => String(url) === '/api/admin/delivery-days/2026-08-24')).toHaveLength(2)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
   it.each([
     { desiredDeliveryTime: '09:15:00', desiredDeliveryEndTime: '11:45:00', deliveryTimePreference: 'CUSTOM' as const, expected: '09:15–11:45' },
     { desiredDeliveryTime: '23:30:00', desiredDeliveryEndTime: '01:00:00', desiredDeliveryEndsNextDay: true, deliveryTimePreference: 'CUSTOM' as const, expected: '23:30–01:00 (lendemain)' },
@@ -221,6 +275,7 @@ describe('AdminDailyOperationsPanel', () => {
     render(<AdminDailyOperationsPanel accessToken="admin-token" date="2026-08-24" couriers={couriers} onDateChange={vi.fn()} onOpenDispatch={vi.fn()} onChanged={vi.fn()} />)
     await screen.findByText('Rakoto')
     expect(screen.queryByRole('button', { name: 'Modifier le colis' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Récupération' })).not.toBeInTheDocument()
   })
 
   it('downloads a closed client report as a photo without waiting for the general report', async () => {

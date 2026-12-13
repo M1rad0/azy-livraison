@@ -1,14 +1,14 @@
 import { useCallback, useMemo, useState } from 'react'
 import { quoteAdminDeliveryPrice, rescheduleAdminDeliveryPackage, updateAdminDeliveryPackage, updateAdminDeliveryPackageReportDetails } from '../api/admin'
 import { quoteDeliveryPrice, rescheduleDeliveryPackage, updateDeliveryPackage, type ClientLocation, type DeliveryPackageRecord, type DeliveryPricingOptions, type DeliveryPricingQuote, type DeliveryRequestKind } from '../api/client'
-import { ClientPackageDialog, packageWindowInput, type ClientPackageDraft } from './ClientPackageDialog'
+import { ClientPackageDialog, packageManualFeeInput, packageWindowInput, type ClientPackageDraft } from './ClientPackageDialog'
 import { ConfirmDialog } from './ConfirmDialog'
 
 export interface EditablePackageContext {
   item: Pick<DeliveryPackageRecord, 'id' | 'sequenceNumber' | 'recipientName' | 'faritra' | 'contact' | 'amountToCollectAriary' | 'mobileMoneyPaid' | 'effectiveWeightKg' | 'weightSource' | 'desiredDeliveryTime' | 'desiredDeliveryEndTime' | 'deliveryTimePreference' | 'version'
     | 'pricingZoneId' | 'pricingZoneName' | 'deliveryFeeAriary' | 'calculatedDeliveryFeeAriary' | 'finalDeliveryFeeAriary'
     | 'distanceFromCenterMeters' | 'pricingDistanceMode' | 'pricingZoneMaxDistanceMeters' | 'pricingPolicyVersion' | 'pricingPolicyId'
-    | 'baseDeliveryFeeAriary' | 'weightSurchargeAriary' | 'timeSurchargeAriary' | 'desiredDeliveryEndsNextDay' | 'collectDeliveryFeeFromSeller'> & {
+    | 'baseDeliveryFeeAriary' | 'weightSurchargeAriary' | 'timeSurchargeAriary' | 'desiredDeliveryEndsNextDay' | 'collectDeliveryFeeFromSeller' | 'deliveryComment' | 'deliveryFeeOverrideReason'> & {
     destination: { label?: string; query?: string; destinationQuery?: string; latitude: number; longitude: number }
     deliveryFeeOverriddenAt?: string | null
   }
@@ -25,7 +25,7 @@ function validAmount(value: unknown): value is number {
 
 function hasFeeOverride(item: EditablePackageContext['item']): boolean {
   const calculatedFee = item.calculatedDeliveryFeeAriary ?? item.deliveryFeeAriary
-  return validAmount(item.finalDeliveryFeeAriary) && (Boolean(item.deliveryFeeOverriddenAt)
+  return validAmount(item.finalDeliveryFeeAriary) && (Boolean(item.deliveryFeeOverriddenAt || item.deliveryFeeOverrideReason)
     || (validAmount(calculatedFee) && item.finalDeliveryFeeAriary !== calculatedFee))
 }
 
@@ -64,8 +64,12 @@ export function ExistingPackageActions({ context, accessToken, administration = 
     destination: { ...item.destination, destinationQuery: item.destination.query ?? item.destination.destinationQuery },
     contact: item.contact, amountToCollectAriary: String(item.amountToCollectAriary), mobileMoneyPaid: item.mobileMoneyPaid,
     collectDeliveryFeeFromSeller: item.collectDeliveryFeeFromSeller ?? false,
+    deliveryComment: item.deliveryComment ?? '',
+    ...(administration && !reportCorrection && hasFeeOverride(item) ? {
+      manualDeliveryFeeAriary: String(item.finalDeliveryFeeAriary), manualDeliveryFeeReason: item.deliveryFeeOverrideReason ?? '',
+    } : {}),
     weightKg: item.weightSource === 'PROVIDED' ? String(item.effectiveWeightKg) : '', desiredDeliveryTime: item.desiredDeliveryTime?.slice(0, 5) ?? '',
-    desiredDeliveryEndTime: item.desiredDeliveryEndTime?.slice(0, 5) ?? '', deliveryTimePreference: item.deliveryTimePreference }), [item])
+    desiredDeliveryEndTime: item.desiredDeliveryEndTime?.slice(0, 5) ?? '', deliveryTimePreference: item.deliveryTimePreference }), [administration, reportCorrection, item])
   const quotePrice = useCallback(async (destination: ClientLocation, signal: AbortSignal,
     options: DeliveryPricingOptions & { requestKind: DeliveryRequestKind }): Promise<DeliveryPricingQuote> => {
     signal.throwIfAborted()
@@ -81,13 +85,15 @@ export function ExistingPackageActions({ context, accessToken, administration = 
       && sourceWindow.desiredDeliveryTime === requestedWindow.desiredDeliveryTime
       && sourceWindow.desiredDeliveryEndTime === requestedWindow.desiredDeliveryEndTime
       && options.requestKind === (context.requestKind ?? 'NORMAL')
-    const snapshot = unchanged ? snapshotQuote(item, context.requestKind ?? 'NORMAL') : undefined
+    // An administrator returning from a manual fee explicitly asks for today's calculated grid.
+    const snapshot = unchanged && !(administration && hasFeeOverride(item))
+      ? snapshotQuote(item, context.requestKind ?? 'NORMAL') : undefined
     if (snapshot) return snapshot
     const calculated = administration
       ? await quoteAdminDeliveryPrice(context.ownerAccountId, destination, context.requestKind ?? 'NORMAL', accessToken, signal, options)
       : await quoteDeliveryPrice(destination, accessToken, signal, options)
-    // A manual fee survives repricing on the server; the preview must do so too.
-    return hasFeeOverride(item) ? { ...calculated, deliveryFeeAriary: item.finalDeliveryFeeAriary!, finalFeeOverridden: true } : calculated
+    // Clients cannot reset an agreed manual fee when updating a parcel.
+    return !administration && hasFeeOverride(item) ? { ...calculated, deliveryFeeAriary: item.finalDeliveryFeeAriary!, finalFeeOverridden: true } : calculated
   }, [accessToken, administration, context.ownerAccountId, context.requestKind, initial, item])
   async function reschedule() {
     if (busy) return
@@ -110,11 +116,16 @@ export function ExistingPackageActions({ context, accessToken, administration = 
   return <ClientPackageDialog accessToken={accessToken} initialValue={initial} packageNumber={item.sequenceNumber} requestKind={context.requestKind}
     geocodingClientAccountId={administration ? context.ownerAccountId : undefined}
     reportCorrection={reportCorrection}
+    allowManualFee={administration && !reportCorrection}
+    lockedDeliveryFeeAriary={!administration && hasFeeOverride(item) ? item.finalDeliveryFeeAriary ?? undefined : undefined}
     quotePrice={quotePrice}
     onClose={onClose} onSave={async (value) => {
       const input = { recipientName: value.recipientName, faritra: value.faritra, destination: { label: value.destination.label!, query: value.destination.destinationQuery,
         latitude: value.destination.latitude!, longitude: value.destination.longitude! }, contact: value.contact, amountToCollectAriary: Number(value.amountToCollectAriary),
         mobileMoneyPaid: value.mobileMoneyPaid, collectDeliveryFeeFromSeller: value.collectDeliveryFeeFromSeller ?? false,
+        // Omission preserves legacy payloads; an explicit empty value clears a previously saved instruction.
+        deliveryComment: value.deliveryComment?.trim() || (item.deliveryComment?.trim() ? '' : undefined),
+        ...(administration && !reportCorrection ? packageManualFeeInput(value) : {}),
         ...(value.weightKg ? { weightKg: Number(value.weightKg) } : {}), ...packageWindowInput(value) }
       if (reportCorrection) await updateAdminDeliveryPackageReportDetails(item.id, item.version, input, accessToken)
       else if (administration) await updateAdminDeliveryPackage(item.id, item.version, input, accessToken)

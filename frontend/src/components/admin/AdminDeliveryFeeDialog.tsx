@@ -10,6 +10,37 @@ export interface DeliveryFeeInput {
   reason?: string | null
 }
 
+/** Same two fee choices at entry and in the daily report. */
+export function AdminDeliveryFeeFields({ mode, manualFee, reason, calculatedFee, onModeChange, onManualFeeChange, onReasonChange }: {
+  mode: 'CALCULATED' | 'MANUAL'
+  manualFee: string
+  reason: string
+  calculatedFee?: number | null
+  onModeChange: (mode: 'CALCULATED' | 'MANUAL') => void
+  onManualFeeChange: (value: string) => void
+  onReasonChange: (value: string) => void
+}) {
+  return <div className="admin-fee-fields">
+    <fieldset className="admin-fee-choices">
+      <legend>Frais de livraison</legend>
+      <label className={mode === 'CALCULATED' ? 'is-selected' : undefined}>
+        <input type="radio" name="fee-mode" checked={mode === 'CALCULATED'} onChange={() => onModeChange('CALCULATED')} />
+        <span><Calculator aria-hidden="true" /></span>
+        <div><strong>Tarif calculé</strong><small>{calculatedFee == null ? 'Selon la grille du client' : `Valeur conservée · ${formatAriary(calculatedFee)}`}</small></div>
+      </label>
+      <label className={mode === 'MANUAL' ? 'is-selected' : undefined}>
+        <input type="radio" name="fee-mode" checked={mode === 'MANUAL'} onChange={() => onModeChange('MANUAL')} />
+        <span><PencilLine aria-hidden="true" /></span>
+        <div><strong>Écrasement manuel</strong><small>Utiliser un prix convenu, sans appliquer la grille tarifaire.</small></div>
+      </label>
+    </fieldset>
+    {mode === 'MANUAL' && <div className="admin-fee-manual-fields">
+      <label><span>Tarif final (Ar)</span><input type="number" min="0" step="1" required value={manualFee} onChange={(event) => onManualFeeChange(event.target.value)} /></label>
+      <label><span>Raison obligatoire</span><textarea rows={3} maxLength={1000} required value={reason} placeholder="Ex. Prix de 4 000 Ar annoncé au client" onChange={(event) => onReasonChange(event.target.value)} /></label>
+    </div>}
+  </div>
+}
+
 export function AdminDeliveryFeeDialog({
   deliveryPackage,
   busy,
@@ -85,26 +116,8 @@ export function AdminDeliveryFeeDialog({
             <div><small>Tarif utilisé pour la clôture</small><strong>{preview != null && Number.isFinite(preview) ? formatAriary(preview) : 'Non disponible'}</strong></div>
           </div>
 
-          <fieldset className="admin-fee-choices">
-            <legend>Choisissez l’une des deux valeurs</legend>
-            <label className={mode === 'CALCULATED' ? 'is-selected' : undefined}>
-              <input type="radio" name="fee-mode" checked={mode === 'CALCULATED'} onChange={() => { setMode('CALCULATED'); setValidationError(undefined) }} />
-              <span><Calculator aria-hidden="true" /></span>
-              <div><strong>Tarif calculé</strong><small>Valeur figée lors de l’enregistrement · {calculatedFee == null ? 'indisponible' : formatAriary(calculatedFee)}</small></div>
-            </label>
-            <label className={mode === 'MANUAL' ? 'is-selected' : undefined}>
-              <input type="radio" name="fee-mode" checked={mode === 'MANUAL'} onChange={() => { setMode('MANUAL'); setValidationError(undefined) }} />
-              <span><PencilLine aria-hidden="true" /></span>
-              <div><strong>Écrasement manuel</strong><small>À utiliser si un autre prix a été annoncé au client.</small></div>
-            </label>
-          </fieldset>
-
-          {mode === 'MANUAL' && (
-            <div className="admin-fee-manual-fields">
-              <label><span>Tarif final (Ar)</span><input type="number" min="0" step="1" required value={manualFee} onChange={(event) => setManualFee(event.target.value)} /></label>
-              <label><span>Raison obligatoire</span><textarea rows={3} maxLength={1000} required value={reason} placeholder="Ex. Prix de 4 000 Ar annoncé au client" onChange={(event) => setReason(event.target.value)} /></label>
-            </div>
-          )}
+          <AdminDeliveryFeeFields mode={mode} manualFee={manualFee} reason={reason} calculatedFee={calculatedFee}
+            onModeChange={(next) => { setMode(next); setValidationError(undefined) }} onManualFeeChange={setManualFee} onReasonChange={setReason} />
 
           <p className="admin-fee-note">Le tarif calculé reste conservé dans l’historique. Revenir au choix « Tarif calculé » supprime uniquement l’écrasement manuel.</p>
           {(validationError || error) && <p className="admin-form-error" role="alert">{validationError ?? error}</p>}
