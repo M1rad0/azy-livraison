@@ -43,6 +43,8 @@ interface SettingsDraft {
   defaultCourierCommissionDenominator: string
   defaultFuelPricePerLiterAriary: string
   defaultExpressReturnToPickup: boolean
+  salariedDeliveryLoadPercent: string
+  reliefDeliveryLoadPercent: string
   defaultHub: Location
 }
 
@@ -60,6 +62,8 @@ function makeDraft(settings: OperationalSettings): SettingsDraft {
     defaultCourierCommissionDenominator: String(settings.defaultCourierCommissionDenominator),
     defaultFuelPricePerLiterAriary: String(settings.defaultFuelPricePerLiterAriary),
     defaultExpressReturnToPickup: settings.defaultExpressReturnToPickup,
+    salariedDeliveryLoadPercent: String(settings.salariedDeliveryLoadPercent ?? 70),
+    reliefDeliveryLoadPercent: String(settings.reliefDeliveryLoadPercent ?? 30),
     defaultHub: asPickerLocation(settings.defaultHub),
   }
 }
@@ -80,6 +84,14 @@ function readNonNegative(value: string, label: string) {
 function readPositiveInteger(value: string, label: string) {
   const parsed = readPositive(value, label)
   if (!Number.isInteger(parsed)) throw new Error(`${label} doit être un nombre entier.`)
+  return parsed
+}
+
+function readLoadPercent(value: string, label: string) {
+  const parsed = Number(value)
+  if (!/^\d+(?:\.\d{1,2})?$/.test(value) || !Number.isFinite(parsed) || parsed < 1 || parsed > 99) {
+    throw new Error(`${label} doit être comprise entre 1 et 99 %, avec au maximum deux décimales.`)
+  }
   return parsed
 }
 
@@ -147,7 +159,12 @@ export function AdminSettingsPanel({
         defaultCourierCommissionDenominator: readPositiveInteger(currentDraft.defaultCourierCommissionDenominator, 'Le dénominateur de la part livreur'),
         defaultFuelPricePerLiterAriary: readPositiveInteger(currentDraft.defaultFuelPricePerLiterAriary, 'Le prix du litre'),
         defaultExpressReturnToPickup: currentDraft.defaultExpressReturnToPickup,
+        salariedDeliveryLoadPercent: readLoadPercent(currentDraft.salariedDeliveryLoadPercent, 'La part des salariés'),
+        reliefDeliveryLoadPercent: readLoadPercent(currentDraft.reliefDeliveryLoadPercent, 'La part des secours'),
         defaultHub,
+      }
+      if (Math.round(input.salariedDeliveryLoadPercent! * 100) + Math.round(input.reliefDeliveryLoadPercent! * 100) !== 10_000) {
+        throw new Error('Les parts des salariés et des secours doivent totaliser 100 %.')
       }
       if (input.defaultCourierCommissionNumerator > input.defaultCourierCommissionDenominator) {
         throw new Error('La part du livreur ne peut pas dépasser la totalité des frais de livraison.')
@@ -217,6 +234,15 @@ export function AdminSettingsPanel({
             <label><span>Temps maximal de calcul</span><div className="admin-input-unit"><input required type="number" min="1" max="1200" step="1" value={draft.optimizationTimeLimitSeconds} onChange={(event) => { setDraft({ ...draft, optimizationTimeLimitSeconds: event.target.value }); setSaved(false) }} /><b>sec</b></div></label>
           </div>
           <div className="admin-locked-setting"><MapPinned aria-hidden="true" /><div><small>Profil routier actif</small><strong>Routes principales · Madagascar</strong></div><span>Fixe</span></div>
+        </section>
+
+        <section className="admin-settings-card" aria-labelledby="delivery-load-settings-title">
+          <header><span><Route aria-hidden="true" /></span><div><strong id="delivery-load-settings-title">Répartition automatique des livraisons</strong><small>Objectifs de charge du mode automatique, répartis entre les livreurs présents de chaque catégorie</small></div></header>
+          <div className="admin-form-grid">
+            <label><span>Part des salariés</span><div className="admin-input-unit"><input required type="number" min="1" max="99" step="0.01" value={draft.salariedDeliveryLoadPercent} onChange={(event) => { setDraft({ ...draft, salariedDeliveryLoadPercent: event.target.value }); setSaved(false) }} /><b>%</b></div></label>
+            <label><span>Part des secours</span><div className="admin-input-unit"><input required type="number" min="1" max="99" step="0.01" value={draft.reliefDeliveryLoadPercent} onChange={(event) => { setDraft({ ...draft, reliefDeliveryLoadPercent: event.target.value }); setSaved(false) }} /><b>%</b></div></label>
+          </div>
+          <p className="admin-settings-hint">Les deux parts doivent totaliser 100 %. Avec une seule catégorie présente, toute la charge est répartie entre ses livreurs. Les charges restent ajustables en mode semi-automatique.</p>
         </section>
 
         <section className="admin-settings-card">

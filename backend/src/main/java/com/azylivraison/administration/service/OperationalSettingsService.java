@@ -1,5 +1,7 @@
 package com.azylivraison.administration.service;
 
+import java.math.BigDecimal;
+
 import com.azylivraison.administration.domain.OperationalSettings;
 import com.azylivraison.administration.repository.OperationalSettingsRepository;
 
@@ -24,6 +26,7 @@ public class OperationalSettingsService {
     @Transactional
     public OperationalSettings update(OperationalSettings requested, Long requestedVersion) {
         OperationalSettings current = get();
+        validateDeliveryLoadShares(requested.salariedDeliveryLoadPercent(), requested.reliefDeliveryLoadPercent());
         long expectedVersion = requestedVersion == null ? current.version() : requestedVersion;
         OperationalSettings toSave = new OperationalSettings(
                 requested.dailyPackageLimit(),
@@ -46,7 +49,9 @@ public class OperationalSettingsService {
                 requested.defaultExpressReturnToPickup(),
                 current.version(),
                 current.createdAt(),
-                current.updatedAt());
+                current.updatedAt(),
+                requested.salariedDeliveryLoadPercent(),
+                requested.reliefDeliveryLoadPercent());
 
         if (!repository.update(toSave, expectedVersion)) {
             throw staleConfiguration();
@@ -58,6 +63,20 @@ public class OperationalSettingsService {
         return new AdministrationConflictException(
                 "SETTINGS_VERSION_CONFLICT",
                 "Les paramètres ont été modifiés entre-temps. Rechargez la page avant de réessayer.");
+    }
+
+    private void validateDeliveryLoadShares(BigDecimal salaried, BigDecimal relief) {
+        if (!validShare(salaried) || !validShare(relief)
+                || salaried.add(relief).compareTo(BigDecimal.valueOf(100)) != 0) {
+            throw new AdministrationConflictException("INVALID_DELIVERY_LOAD_SHARES",
+                    "Les parts des salariés et des secours doivent être comprises entre 1 et 99 %, "
+                            + "avec au maximum deux décimales, et totaliser 100 %.");
+        }
+    }
+
+    private boolean validShare(BigDecimal share) {
+        return share != null && share.compareTo(BigDecimal.ONE) >= 0
+                && share.compareTo(BigDecimal.valueOf(99)) <= 0 && share.scale() <= 2;
     }
 
     private int reduceNumerator(int numerator, int denominator) {

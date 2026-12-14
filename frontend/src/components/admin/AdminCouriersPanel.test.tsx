@@ -18,6 +18,30 @@ function openEditor() {
 }
 
 describe('courier contact formats', () => {
+  it('propose salarié par défaut et enregistre le choix secours', async () => {
+    vi.mocked(createCourier).mockResolvedValue({ id: 'courier' } as Courier)
+    openEditor()
+    expect(screen.getByRole('button', { name: 'Salarié' })).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(screen.getByRole('button', { name: 'Secours' }))
+    fireEvent.submit(screen.getByLabelText('Nom du livreur').closest('form')!)
+    await waitFor(() => expect(createCourier).toHaveBeenCalledWith(expect.objectContaining({ workType: 'RELIEF' }), 'token'))
+  })
+
+  it('conserve le type secours enregistré pendant la modification', async () => {
+    const courier = {
+      id: 'courier', name: 'Hery', active: true, workType: 'RELIEF', vehicleType: 'MOTO',
+      defaultDepartureTime: '06:00', departureLocation: { label: 'Départ', latitude: -18.9, longitude: 47.5 },
+      version: 1,
+    } as Courier
+    vi.mocked(updateCourier).mockResolvedValue(courier)
+    render(<AdminCouriersPanel accessToken="token" couriers={[courier]} presets={[]} onSaved={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Modifier' }))
+    expect(screen.getByRole('button', { name: 'Secours' })).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.submit(screen.getByLabelText('Nom du livreur').closest('form')!)
+    await waitFor(() => expect(updateCourier).toHaveBeenCalledWith('courier', expect.objectContaining({ workType: 'RELIEF' }), 'token'))
+    expect(courier.workType).toBe('RELIEF')
+  })
+
   it('normalise contact et versement lors de la création', async () => {
     vi.mocked(createCourier).mockResolvedValue({ id: 'courier' } as Courier)
     openEditor()

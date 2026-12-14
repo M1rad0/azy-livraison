@@ -24,7 +24,24 @@ public record OperationalSettingsResponse(
         boolean defaultExpressReturnToPickup,
         long version,
         Instant createdAt,
-        Instant updatedAt) {
+        Instant updatedAt,
+        BigDecimal salariedDeliveryLoadPercent,
+        BigDecimal reliefDeliveryLoadPercent) {
+
+    public OperationalSettingsResponse(
+            int dailyPackageLimit, ConfirmedLocation defaultHub, BigDecimal defaultPackageWeightKg,
+            int pickupServiceMinutes, int hubServiceMinutes, int deliveryServiceMinutes,
+            int earlyToleranceMinutes, int lateToleranceMinutes, int optimizationTimeLimitSeconds,
+            RoutingPreset routingPreset, int defaultCourierCommissionNumerator,
+            int defaultCourierCommissionDenominator, long defaultFuelPricePerLiterAriary,
+            boolean defaultExpressReturnToPickup, long version, Instant createdAt, Instant updatedAt) {
+        this(dailyPackageLimit, defaultHub, defaultPackageWeightKg,
+                pickupServiceMinutes, hubServiceMinutes, deliveryServiceMinutes,
+                earlyToleranceMinutes, lateToleranceMinutes, optimizationTimeLimitSeconds,
+                routingPreset, defaultCourierCommissionNumerator, defaultCourierCommissionDenominator,
+                defaultFuelPricePerLiterAriary, defaultExpressReturnToPickup, version, createdAt, updatedAt,
+                BigDecimal.valueOf(70), BigDecimal.valueOf(30));
+    }
 
     static OperationalSettingsResponse from(OperationalSettings settings) {
         return new OperationalSettingsResponse(
@@ -44,6 +61,8 @@ public record OperationalSettingsResponse(
                 settings.defaultExpressReturnToPickup(),
                 settings.version(),
                 settings.createdAt(),
-                settings.updatedAt());
+                settings.updatedAt(),
+                settings.salariedDeliveryLoadPercent(),
+                settings.reliefDeliveryLoadPercent());
     }
 }

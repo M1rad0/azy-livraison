@@ -26,6 +26,8 @@ import java.util.List;
 import java.util.HexFormat;
 import java.util.UUID;
 import java.util.Map;
+import com.azylivraison.administration.domain.CourierWorkType;
+import com.azylivraison.dispatch.domain.DeliveryAutomationMode;
 import com.azylivraison.dispatch.domain.ManualDispatchDraft;
 
 import com.azylivraison.optimization.domain.OptimizationComparisonResult.CourierHubManifest;
@@ -913,6 +915,252 @@ class DispatchApiIntegrationTest {
     }
 
     @Test
+    void persistsDeliveryLoadPreferencesThroughFinalizationAndReopeningWithoutConstrainingManualAssignments() throws Exception {
+        UUID second = insertLoadCourier("Jean"), third = insertLoadCourier("Baptiste");
+        ManualDispatchDraft draft = manualDraft("manual-delivery-loads", List.of(COURIER_ID, second, third));
+        assertEquals(List.of(new BigDecimal("33.34"), new BigDecimal("33.33"), new BigDecimal("33.33")),
+                draft.couriers().stream().map(ManualDispatchDraft.DraftCourier::deliveryLoadPercent).toList());
+
+        var couriers = List.of(withLoad(draft.couriers().get(0), "50"),
+                withLoad(draft.couriers().get(1), "30"), withLoad(draft.couriers().get(2), "20"));
+        // With fewer parcels than couriers, keep complete manual control: even the
+        // lightest target may receive the only parcel and the others may be idle.
+        var saved = saveManualWithCouriers(draft, couriers,
+                List.of(new ManualDispatchDraft.Collection(draft.pickups().getFirst().id(), second, 0)),
+                List.of(new ManualDispatchDraft.Delivery(PACKAGE_ID, third, 0)));
+        assertLoadPreferences(saved, List.of(50, 30, 20));
+        assertLoadPreferences(manualDispatchService.get(saved.id()), List.of(50, 30, 20));
+        mockMvc.perform(get("/api/admin/manual-dispatch-drafts/active?date=2026-08-24").with(admin()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.couriers[1].deliveryLoadPercent").value(30));
+
+        var result = mockMvc.perform(post("/api/admin/manual-dispatch-drafts/{id}/finalize", saved.id()).with(admin())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"expectedVersion\":1}"))
+                .andExpect(status().isOk()).andReturn();
+        UUID plan = UUID.fromString(objectMapper.readTree(result.getResponse().getContentAsString()).path("plan").path("id").asText());
+        ManualDispatchDraft snapshot = objectMapper.readValue(jdbcTemplate.queryForObject(
+                "SELECT input_snapshot_json FROM dispatch_plan WHERE id = ?", String.class, plan), ManualDispatchDraft.class);
+        assertLoadPreferences(snapshot, List.of(50, 30, 20));
+        assertLoadPreferences(manualDispatchService.forPlan(plan).orElseThrow(), List.of(50, 30, 20));
+
+        var editing = mockMvc.perform(post("/api/admin/manual-dispatch-drafts/from-plan/{id}", plan).with(admin())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"expectedVersion\":0}"))
+                .andExpect(status().isOk()).andReturn();
+        var reopened = objectMapper.readValue(editing.getResponse().getContentAsString(), ManualDispatchDraft.class);
+        assertLoadPreferences(reopened, List.of(50, 30, 20));
+        assertEquals(saved.collections(), reopened.collections());
+        assertEquals(saved.deliveries(), reopened.deliveries());
+    }
+
+    @Test
+    void olderClientsCannotEraseConfiguredDeliveryLoadPreferences() throws Exception {
+        UUID second = insertLoadCourier("Jean");
+        var draft = manualDraft("manual-load-omission", List.of(COURIER_ID, second));
+        var configured = saveManualWithCouriers(draft,
+                List.of(withLoad(draft.couriers().get(0), "70"), withLoad(draft.couriers().get(1), "30")),
+                List.of(), List.of());
+        List<ManualDispatchDraft.DraftCourier> olderPayload = configured.couriers().stream().map(c ->
+                new ManualDispatchDraft.DraftCourier(c.courierId(), "Ignored name", "Ignored contact", c.vehicleType(),
+                        BigDecimal.ONE, BigDecimal.ONE, c.departureAt().plusMinutes(10), c.departure())).toList();
+        var result = mockMvc.perform(put("/api/admin/manual-dispatch-drafts/{id}", draft.id()).with(admin())
+                .contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsString(Map.of(
+                        "expectedVersion", configured.version(), "step", "DELIVERY", "couriers", olderPayload,
+                        "collections", List.of(), "deliveries", List.of()))))
+                .andExpect(status().isOk()).andReturn();
+        var saved = objectMapper.readValue(result.getResponse().getContentAsString(), ManualDispatchDraft.class);
+        assertEquals(DeliveryAutomationMode.CUSTOM, saved.deliveryAutomationMode());
+        assertLoadPreferences(saved, List.of(70, 30));
+        assertEquals("Soa", saved.couriers().getFirst().name());
+        assertEquals(configured.couriers().getFirst().maxWeightKg(), saved.couriers().getFirst().maxWeightKg());
+        assertEquals(configured.couriers().getFirst().departureAt().plusMinutes(10), saved.couriers().getFirst().departureAt());
+    }
+
+    @Test
+    void legacyDeliveryLoadSnapshotsRemainReadableWithoutRewritingHistory() throws Exception {
+        var draft = manualDraft("manual-load-legacy", List.of(COURIER_ID));
+        String legacy = jdbcTemplate.queryForObject("SELECT snapshot_json FROM manual_dispatch_draft WHERE id = ?",
+                String.class, draft.id()).replaceAll(",\\\"deliveryLoadPercent\\\":[0-9.]+", "")
+                .replaceAll(",\\\"workType\\\":\\\"[A-Z]+\\\"", "")
+                .replaceAll(",\\\"deliveryAutomationMode\\\":\\\"[A-Z]+\\\"", "")
+                .replaceAll(",\\\"salariedDeliveryLoadPercent\\\":[0-9.]+", "")
+                .replaceAll(",\\\"reliefDeliveryLoadPercent\\\":[0-9.]+", "");
+        String legacyHash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                .digest(objectMapper.writeValueAsBytes(new com.azylivraison.dispatch.domain.CreateDispatchCommand(
+                        draft.serviceDate(), List.of(COURIER_ID), null, "manual-load-legacy", ADMIN_ID))));
+        jdbcTemplate.update("UPDATE manual_dispatch_draft SET snapshot_json = ?, request_hash = ? WHERE id = ?", legacy, legacyHash, draft.id());
+        var reloaded = manualDispatchService.get(draft.id());
+        assertNull(reloaded.couriers().getFirst().deliveryLoadPercent());
+        assertEquals(DeliveryAutomationMode.CUSTOM, reloaded.deliveryAutomationMode());
+        assertEquals(CourierWorkType.SALARIED, reloaded.couriers().getFirst().effectiveWorkType());
+        assertEquals(reloaded, manualDraft("manual-load-legacy", List.of(COURIER_ID)));
+        assertEquals(legacy, jdbcTemplate.queryForObject("SELECT snapshot_json FROM manual_dispatch_draft WHERE id = ?",
+                String.class, draft.id()));
+        var saved = saveManual(reloaded,
+                List.of(new ManualDispatchDraft.Collection(reloaded.pickups().getFirst().id(), COURIER_ID, 0)),
+                List.of(new ManualDispatchDraft.Delivery(PACKAGE_ID, COURIER_ID, 0)));
+        assertNull(saved.couriers().getFirst().deliveryLoadPercent());
+        mockMvc.perform(post("/api/admin/manual-dispatch-drafts/{id}/finalize", saved.id()).with(admin())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"expectedVersion\":1}"))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void rejectsIncompleteOrInvalidDeliveryLoadPreferencesWithoutChangingTheDraft() throws Exception {
+        UUID second = insertLoadCourier("Jean");
+        var draft = manualDraft("manual-load-invalid", List.of(COURIER_ID, second));
+        String original = jdbcTemplate.queryForObject("SELECT snapshot_json FROM manual_dispatch_draft WHERE id = ?",
+                String.class, draft.id());
+        List<List<ManualDispatchDraft.DraftCourier>> invalid = List.of(
+                List.of(withLoad(draft.couriers().get(0), "50"), withLoad(draft.couriers().get(1), null)),
+                List.of(withLoad(draft.couriers().get(0), "50"), withLoad(draft.couriers().get(1), "49.99")),
+                List.of(withLoad(draft.couriers().get(0), "0"), withLoad(draft.couriers().get(1), "100")),
+                List.of(withLoad(draft.couriers().get(0), "-10"), withLoad(draft.couriers().get(1), "110")),
+                List.of(withLoad(draft.couriers().get(0), "100.01"), withLoad(draft.couriers().get(1), "0.01")),
+                List.of(withLoad(draft.couriers().get(0), "49.999"), withLoad(draft.couriers().get(1), "50.001")));
+        for (var couriers : invalid) {
+            mockMvc.perform(put("/api/admin/manual-dispatch-drafts/{id}", draft.id()).with(admin())
+                            .contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsString(Map.of(
+                                    "expectedVersion", 0, "step", "DELIVERY", "couriers", couriers,
+                                    "collections", List.of(), "deliveries", List.of(), "deliveryAutomationMode", "CUSTOM"))))
+                    .andExpect(status().isUnprocessableEntity());
+            assertEquals(original, jdbcTemplate.queryForObject("SELECT snapshot_json FROM manual_dispatch_draft WHERE id = ?",
+                    String.class, draft.id()));
+        }
+    }
+
+    @Test
+    void automaticLoadsSnapshotGlobalGroupsAndDailyOverridesWithoutChangingProfilesOrHistory() throws Exception {
+        UUID second = insertLoadCourier("Jean"), third = insertLoadCourier("Baptiste");
+        jdbcTemplate.update("UPDATE courier_profile SET work_type = 'RELIEF' WHERE id = ?", second);
+        jdbcTemplate.update("UPDATE operational_settings SET salaried_delivery_load_percent = 80, relief_delivery_load_percent = 20 WHERE id = 1");
+        var created = mockMvc.perform(post("/api/admin/manual-dispatch-drafts").with(admin())
+                .header("Idempotency-Key", "automatic-groups-snapshot").contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(Map.of("serviceDate", "2026-08-24", "courierIds", List.of(COURIER_ID, second, third),
+                        "courierWorkTypes", Map.of(COURIER_ID, "RELIEF")))))
+                .andExpect(status().isOk()).andReturn();
+        var draft = objectMapper.readValue(created.getResponse().getContentAsString(), ManualDispatchDraft.class);
+        assertEquals(DeliveryAutomationMode.AUTOMATIC, draft.deliveryAutomationMode());
+        assertLoadPreferences(draft, List.of(10, 10, 80));
+        assertEquals(List.of(CourierWorkType.RELIEF, CourierWorkType.RELIEF, CourierWorkType.SALARIED),
+                draft.couriers().stream().map(ManualDispatchDraft.DraftCourier::workType).toList());
+        assertEquals("SALARIED", jdbcTemplate.queryForObject("SELECT work_type FROM courier_profile WHERE id = ?", String.class, COURIER_ID));
+
+        // Changing today's settings/profiles must not revise this already-created
+        // operation. An older PUT omits both mode and type and even supplies stale
+        // numeric targets: automatic mode remains authoritative.
+        jdbcTemplate.update("UPDATE operational_settings SET salaried_delivery_load_percent = 60, relief_delivery_load_percent = 40 WHERE id = 1");
+        jdbcTemplate.update("UPDATE courier_profile SET work_type = 'RELIEF' WHERE id = ?", third);
+        var olderCouriers = draft.couriers().stream().map(c -> withLoad(c, "99")).toList();
+        var firstSave = mockMvc.perform(put("/api/admin/manual-dispatch-drafts/{id}", draft.id()).with(admin())
+                .contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsString(Map.of(
+                        "expectedVersion", 0, "step", "COLLECTION", "couriers", olderCouriers,
+                        "collections", List.of(), "deliveries", List.of()))))
+                .andExpect(status().isOk()).andReturn();
+        var stable = objectMapper.readValue(firstSave.getResponse().getContentAsString(), ManualDispatchDraft.class);
+        assertLoadPreferences(stable, List.of(10, 10, 80));
+        assertEquals(0, stable.salariedDeliveryLoadPercent().compareTo(BigDecimal.valueOf(80)));
+        assertEquals(0, stable.reliefDeliveryLoadPercent().compareTo(BigDecimal.valueOf(20)));
+        assertEquals(CourierWorkType.RELIEF, stable.couriers().getFirst().workType());
+
+        var couriers = List.of(withWorkType(stable.couriers().get(0), CourierWorkType.SALARIED),
+                stable.couriers().get(1), stable.couriers().get(2));
+        var collections = List.of(new ManualDispatchDraft.Collection(stable.pickups().getFirst().id(), third, 0));
+        var deliveries = List.of(new ManualDispatchDraft.Delivery(PACKAGE_ID, second, 0));
+        var changed = mockMvc.perform(put("/api/admin/manual-dispatch-drafts/{id}", draft.id()).with(admin())
+                .contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsString(Map.of(
+                        "expectedVersion", stable.version(), "step", "REVIEW", "couriers", couriers,
+                        "collections", collections, "deliveries", deliveries, "deliveryAutomationMode", "AUTOMATIC"))))
+                .andExpect(status().isOk()).andReturn();
+        var saved = objectMapper.readValue(changed.getResponse().getContentAsString(), ManualDispatchDraft.class);
+        assertLoadPreferences(saved, List.of(40, 20, 40));
+        assertEquals(collections, saved.collections());
+        assertEquals(deliveries, saved.deliveries());
+
+        var finalized = mockMvc.perform(post("/api/admin/manual-dispatch-drafts/{id}/finalize", saved.id()).with(admin())
+                .contentType(MediaType.APPLICATION_JSON).content("{\"expectedVersion\":2}"))
+                .andExpect(status().isOk()).andReturn();
+        UUID plan = UUID.fromString(objectMapper.readTree(finalized.getResponse().getContentAsString()).path("plan").path("id").asText());
+        var snapshot = objectMapper.readValue(jdbcTemplate.queryForObject("SELECT input_snapshot_json FROM dispatch_plan WHERE id = ?", String.class, plan),
+                ManualDispatchDraft.class);
+        assertEquals(DeliveryAutomationMode.AUTOMATIC, snapshot.deliveryAutomationMode());
+        assertLoadPreferences(snapshot, List.of(40, 20, 40));
+        assertEquals(DeliveryAutomationMode.AUTOMATIC, manualDispatchService.forPlan(plan).orElseThrow().deliveryAutomationMode());
+        var editing = mockMvc.perform(post("/api/admin/manual-dispatch-drafts/from-plan/{id}", plan).with(admin())
+                .contentType(MediaType.APPLICATION_JSON).content("{\"expectedVersion\":0}"))
+                .andExpect(status().isOk()).andReturn();
+        var reopened = objectMapper.readValue(editing.getResponse().getContentAsString(), ManualDispatchDraft.class);
+        assertEquals(DeliveryAutomationMode.AUTOMATIC, reopened.deliveryAutomationMode());
+        assertEquals(saved.couriers(), reopened.couriers());
+        assertEquals(0, reopened.salariedDeliveryLoadPercent().compareTo(BigDecimal.valueOf(80)));
+        assertEquals(collections, reopened.collections());
+        assertEquals(deliveries, reopened.deliveries());
+    }
+
+    @Test
+    void manualCreationIdentityIncludesDailyTypesAndModeAndRejectsUnselectedOverrides() throws Exception {
+        var body = Map.of("serviceDate", "2026-08-24", "courierIds", List.of(COURIER_ID),
+                "courierWorkTypes", Map.of(COURIER_ID, "RELIEF"), "deliveryAutomationMode", "AUTOMATIC");
+        var first = mockMvc.perform(post("/api/admin/manual-dispatch-drafts").with(admin())
+                .header("Idempotency-Key", "daily-type-identity").contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(body))).andExpect(status().isOk()).andReturn();
+        UUID id = UUID.fromString(objectMapper.readTree(first.getResponse().getContentAsString()).path("id").asText());
+        mockMvc.perform(post("/api/admin/manual-dispatch-drafts").with(admin())
+                .header("Idempotency-Key", "daily-type-identity").contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(body)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.id").value(id.toString()))
+                .andExpect(jsonPath("$.couriers[0].deliveryLoadPercent").value(100));
+        mockMvc.perform(post("/api/admin/manual-dispatch-drafts").with(admin())
+                .header("Idempotency-Key", "daily-type-identity").contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(Map.of("serviceDate", "2026-08-24", "courierIds", List.of(COURIER_ID),
+                        "courierWorkTypes", Map.of(COURIER_ID, "SALARIED"), "deliveryAutomationMode", "AUTOMATIC"))))
+                .andExpect(status().isConflict());
+        mockMvc.perform(post("/api/admin/manual-dispatch-drafts").with(admin())
+                .header("Idempotency-Key", "daily-type-identity").contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(Map.of("serviceDate", "2026-08-24", "courierIds", List.of(COURIER_ID),
+                        "courierWorkTypes", Map.of(COURIER_ID, "RELIEF"), "deliveryAutomationMode", "CUSTOM"))))
+                .andExpect(status().isConflict());
+        mockMvc.perform(post("/api/admin/manual-dispatch-drafts").with(admin())
+                .header("Idempotency-Key", "unselected-override").contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(Map.of("serviceDate", "2026-08-24", "courierIds", List.of(COURIER_ID),
+                        "courierWorkTypes", Map.of(UUID.randomUUID(), "RELIEF")))))
+                .andExpect(status().isUnprocessableEntity());
+    }
+
+    @Test
+    void switchingAutomationModesOnlyChangesTargetsNotManualAssignments() throws Exception {
+        UUID second = insertLoadCourier("Jean");
+        jdbcTemplate.update("UPDATE courier_profile SET work_type = 'RELIEF' WHERE id = ?", second);
+        var created = mockMvc.perform(post("/api/admin/manual-dispatch-drafts").with(admin())
+                .header("Idempotency-Key", "custom-mode-at-creation").contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(Map.of("serviceDate", "2026-08-24", "courierIds", List.of(COURIER_ID, second),
+                        "deliveryAutomationMode", "CUSTOM"))))
+                .andExpect(status().isOk()).andReturn();
+        var draft = objectMapper.readValue(created.getResponse().getContentAsString(), ManualDispatchDraft.class);
+        assertEquals(DeliveryAutomationMode.CUSTOM, draft.deliveryAutomationMode());
+        assertLoadPreferences(draft, List.of(50, 50));
+        var collections = List.of(new ManualDispatchDraft.Collection(draft.pickups().getFirst().id(), COURIER_ID, 0));
+        var deliveries = List.of(new ManualDispatchDraft.Delivery(PACKAGE_ID, second, 0));
+        var custom = saveManualWithCouriers(draft,
+                List.of(withLoad(draft.couriers().get(0), "20"), withLoad(draft.couriers().get(1), "80")), collections, deliveries);
+        assertLoadPreferences(custom, List.of(20, 80));
+        var result = mockMvc.perform(put("/api/admin/manual-dispatch-drafts/{id}", draft.id()).with(admin())
+                .contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsString(Map.of(
+                        "expectedVersion", custom.version(), "step", "DELIVERY", "couriers", custom.couriers(),
+                        "collections", collections, "deliveries", deliveries, "deliveryAutomationMode", "AUTOMATIC"))))
+                .andExpect(status().isOk()).andReturn();
+        var automatic = objectMapper.readValue(result.getResponse().getContentAsString(), ManualDispatchDraft.class);
+        assertLoadPreferences(automatic, List.of(70, 30));
+        assertEquals(collections, automatic.collections());
+        assertEquals(deliveries, automatic.deliveries());
+        assertEquals(CourierWorkType.RELIEF, automatic.couriers().get(1).workType());
+        var semiAutomatic = saveManualWithCouriers(automatic,
+                List.of(withLoad(automatic.couriers().get(0), "55"), withLoad(automatic.couriers().get(1), "45")), collections, deliveries);
+        assertEquals(DeliveryAutomationMode.CUSTOM, semiAutomatic.deliveryAutomationMode());
+        assertLoadPreferences(semiAutomatic, List.of(55, 45));
+        assertEquals(collections, semiAutomatic.collections());
+        assertEquals(deliveries, semiAutomatic.deliveries());
+    }
+
+    @Test
     void refreshesBriefingDetailsWithoutRewritingSnapshotsAndRetainsCorrectionsWhenEditingThePlan() throws Exception {
         jdbcTemplate.update("UPDATE delivery_package SET collect_delivery_fee_from_seller = TRUE WHERE id = ?", PACKAGE_ID);
         ManualDispatchDraft draft = manualDraft("corrected-briefing", List.of(COURIER_ID));
@@ -1060,6 +1308,45 @@ class DispatchApiIntegrationTest {
         var result = mockMvc.perform(post("/api/admin/manual-dispatch-drafts").with(admin())
                 .header("Idempotency-Key", key).contentType(MediaType.APPLICATION_JSON)
                 .content(objectMapper.writeValueAsString(Map.of("serviceDate", "2026-08-24", "courierIds", courierIds))))
+                .andExpect(status().isOk()).andReturn();
+        return objectMapper.readValue(result.getResponse().getContentAsString(), ManualDispatchDraft.class);
+    }
+
+    private UUID insertLoadCourier(String name) {
+        UUID id = UUID.randomUUID();
+        jdbcTemplate.update("""
+                INSERT INTO courier_profile (id, name, vehicle_type, default_departure_time,
+                    departure_location_label, departure_latitude, departure_longitude)
+                VALUES (?, ?, 'MOTO', '06:00:00', 'Analakely', -18.9081, 47.5210)
+                """, id, name);
+        return id;
+    }
+
+    private ManualDispatchDraft.DraftCourier withLoad(ManualDispatchDraft.DraftCourier c, String percent) {
+        return new ManualDispatchDraft.DraftCourier(c.courierId(), c.name(), c.contact(), c.vehicleType(),
+                c.maxWeightKg(), c.averageSpeedKmh(), c.departureAt(), c.departure(),
+                percent == null ? null : new BigDecimal(percent));
+    }
+
+    private ManualDispatchDraft.DraftCourier withWorkType(ManualDispatchDraft.DraftCourier c, CourierWorkType type) {
+        return new ManualDispatchDraft.DraftCourier(c.courierId(), c.name(), c.contact(), c.vehicleType(),
+                c.maxWeightKg(), c.averageSpeedKmh(), c.departureAt(), c.departure(), c.deliveryLoadPercent(), type);
+    }
+
+    private void assertLoadPreferences(ManualDispatchDraft draft, List<Integer> expected) {
+        assertEquals(expected.size(), draft.couriers().size());
+        for (int i = 0; i < expected.size(); i++) {
+            assertEquals(0, draft.couriers().get(i).deliveryLoadPercent().compareTo(BigDecimal.valueOf(expected.get(i))));
+        }
+    }
+
+    private ManualDispatchDraft saveManualWithCouriers(ManualDispatchDraft draft,
+            List<ManualDispatchDraft.DraftCourier> couriers,
+            List<ManualDispatchDraft.Collection> collections, List<ManualDispatchDraft.Delivery> deliveries) throws Exception {
+        var result = mockMvc.perform(put("/api/admin/manual-dispatch-drafts/{id}", draft.id()).with(admin())
+                        .contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsString(Map.of(
+                                "expectedVersion", draft.version(), "step", "DELIVERY", "couriers", couriers,
+                                "collections", collections, "deliveries", deliveries, "deliveryAutomationMode", "CUSTOM"))))
                 .andExpect(status().isOk()).andReturn();
         return objectMapper.readValue(result.getResponse().getContentAsString(), ManualDispatchDraft.class);
     }

@@ -1,4 +1,4 @@
-import type { ConfirmedLocation, DeliveryPackageOutcome, DispatchPlan, VehicleType } from './admin'
+import type { ConfirmedLocation, CourierWorkType, DeliveryPackageOutcome, DispatchPlan, VehicleType } from './admin'
 import type { DeliveryTimePreference } from './client'
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? '/api'
@@ -12,6 +12,8 @@ export interface ManualDraftCourier {
   averageSpeedKmh: number
   departureAt: string
   departure: ConfirmedLocation
+  deliveryLoadPercent?: number | null
+  workType?: CourierWorkType | null
 }
 export interface ManualPackage {
   packageId: string
@@ -57,6 +59,7 @@ export interface ManualPendingReturn {
 export interface ManualCollection { pickupId: string; courierId: string; order: number }
 export interface ManualDelivery { packageId: string; courierId: string; order: number }
 export type ManualDispatchStep = 'COLLECTION' | 'DELIVERY' | 'REVIEW'
+export type DeliveryAutomationMode = 'AUTOMATIC' | 'CUSTOM'
 export interface ManualDispatchDraft {
   id: string
   serviceDate: string
@@ -70,6 +73,9 @@ export interface ManualDispatchDraft {
   collections: ManualCollection[]
   deliveries: ManualDelivery[]
   finalPlanId?: string
+  deliveryAutomationMode?: DeliveryAutomationMode | null
+  salariedDeliveryLoadPercent?: number | null
+  reliefDeliveryLoadPercent?: number | null
 }
 
 async function request<T>(path: string, token: string, init: RequestInit = {}): Promise<T> {
@@ -92,10 +98,10 @@ export function getManualDraftForPlan(planId: string, token: string, signal?: Ab
 export function getManualDraftPendingReturns(id: string, token: string, signal?: AbortSignal) {
   return request<ManualPendingReturn[]>(`/${encodeURIComponent(id)}/pending-returns`, token, { signal })
 }
-export function createManualDraft(input: { serviceDate: string; courierIds: string[]; hubOverride?: ConfirmedLocation }, key: string, token: string) {
+export function createManualDraft(input: { serviceDate: string; courierIds: string[]; hubOverride?: ConfirmedLocation; courierWorkTypes?: Record<string, CourierWorkType>; deliveryAutomationMode?: DeliveryAutomationMode }, key: string, token: string) {
   return request<ManualDispatchDraft>('', token, { method: 'POST', headers: { 'Idempotency-Key': key }, body: JSON.stringify(input) })
 }
-export function saveManualDraft(id: string, expectedVersion: number, layout: Pick<ManualDispatchDraft, 'step' | 'collections' | 'deliveries' | 'couriers'>, token: string) {
+export function saveManualDraft(id: string, expectedVersion: number, layout: Pick<ManualDispatchDraft, 'step' | 'collections' | 'deliveries' | 'couriers' | 'deliveryAutomationMode'>, token: string) {
   return request<ManualDispatchDraft>(`/${encodeURIComponent(id)}`, token, { method: 'PUT', body: JSON.stringify({ expectedVersion, ...layout }) })
 }
 export function finalizeManualDraft(id: string, expectedVersion: number, token: string) {

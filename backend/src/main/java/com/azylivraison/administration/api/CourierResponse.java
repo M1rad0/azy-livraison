@@ -7,6 +7,7 @@ import java.util.UUID;
 
 import com.azylivraison.administration.domain.ConfirmedLocation;
 import com.azylivraison.administration.domain.CourierProfile;
+import com.azylivraison.administration.domain.CourierWorkType;
 import com.azylivraison.administration.service.EffectiveCourierProfile;
 import com.azylivraison.planning.domain.VehicleType;
 
@@ -37,7 +38,8 @@ public record CourierResponse(
         ConfirmedLocation departureLocation,
         long version,
         Instant createdAt,
-        Instant updatedAt) {
+        Instant updatedAt,
+        CourierWorkType workType) {
 
     static CourierResponse from(EffectiveCourierProfile effective) {
         CourierProfile courier = effective.courier();
@@ -68,7 +70,8 @@ public record CourierResponse(
                 courier.departureLocation(),
                 courier.version(),
                 courier.createdAt(),
-                courier.updatedAt());
+                courier.updatedAt(),
+                courier.workType());
     }
 
     public record PayoutDestinationResponse(String operator, String accountHolder, String number) {

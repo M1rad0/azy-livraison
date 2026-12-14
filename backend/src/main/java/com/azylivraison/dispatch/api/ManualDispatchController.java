@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.UUID;
 
 import com.azylivraison.dispatch.domain.CreateDispatchCommand;
+import com.azylivraison.dispatch.domain.DeliveryAutomationMode;
 import com.azylivraison.dispatch.domain.ManualDispatchDraft;
 import com.azylivraison.dispatch.domain.ManualDispatchDraft.DraftCourier;
 import com.azylivraison.dispatch.domain.ManualDispatchDraft.Collection;
@@ -27,9 +28,10 @@ public class ManualDispatchController {
 
     @PostMapping
     public ManualDispatchDraft create(@RequestHeader("Idempotency-Key") String key,
-            @Valid @RequestBody CreateDispatchRequest request, @AuthenticationPrincipal Jwt jwt) {
+            @Valid @RequestBody CreateManualDispatchRequest request, @AuthenticationPrincipal Jwt jwt) {
         return service.create(new CreateDispatchCommand(request.serviceDate(), request.courierIds(),
-                request.hubOverride() == null ? null : request.hubOverride().toDomain(), key, actor(jwt)));
+                request.hubOverride() == null ? null : request.hubOverride().toDomain(), key, actor(jwt)),
+                request.courierWorkTypes(), request.deliveryAutomationMode());
     }
 
     @GetMapping("/active")
@@ -49,7 +51,7 @@ public class ManualDispatchController {
     public ManualDispatchDraft save(@PathVariable UUID id, @Valid @RequestBody Layout request,
             @AuthenticationPrincipal Jwt jwt) {
         return service.save(id, request.expectedVersion(), request.step(), request.couriers(),
-                request.collections(), request.deliveries(), actor(jwt));
+                request.collections(), request.deliveries(), request.deliveryAutomationMode(), actor(jwt));
     }
 
     @PostMapping("/{id}/finalize")
@@ -77,5 +79,11 @@ public class ManualDispatchController {
     public record Layout(@NotNull @Min(0) Long expectedVersion, @NotNull ManualDispatchDraft.Step step,
             @NotNull List<@NotNull DraftCourier> couriers,
             @NotNull List<@NotNull Collection> collections,
-            @NotNull List<@NotNull Delivery> deliveries) { }
+            @NotNull List<@NotNull Delivery> deliveries,
+            DeliveryAutomationMode deliveryAutomationMode) {
+        public Layout(Long expectedVersion, ManualDispatchDraft.Step step, List<DraftCourier> couriers,
+                List<Collection> collections, List<Delivery> deliveries) {
+            this(expectedVersion, step, couriers, collections, deliveries, null);
+        }
+    }
 }

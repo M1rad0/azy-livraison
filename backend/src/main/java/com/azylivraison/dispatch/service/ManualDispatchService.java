@@ -1,5 +1,6 @@
 package com.azylivraison.dispatch.service;
 
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Instant;
@@ -9,6 +10,7 @@ import java.util.*;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
+import com.azylivraison.administration.domain.CourierWorkType;
 import com.azylivraison.administration.repository.OperationalSettingsRepository;
 import com.azylivraison.dispatch.domain.*;
 import com.azylivraison.dispatch.domain.ManualDispatchDraft.*;
@@ -62,7 +64,8 @@ public class ManualDispatchService {
         return new ManualDispatchDraft(draft.id(), draft.serviceDate(), draft.version(), draft.status(), draft.step(),
                 draft.hub(), draft.couriers(), draft.packages().stream()
                     .map(item -> current.getOrDefault(item.packageId(), item)).toList(),
-                draft.pickups(), draft.collections(), draft.deliveries(), draft.finalPlanId());
+                draft.pickups(), draft.collections(), draft.deliveries(), draft.finalPlanId(),
+                draft.deliveryAutomationMode(), draft.salariedDeliveryLoadPercent(), draft.reliefDeliveryLoadPercent());
     }
     public ManualDispatchDraft get(UUID id) { return drafts.find(id, false).orElseThrow(DispatchNotFoundException::new); }
 
@@ -94,21 +97,39 @@ public class ManualDispatchService {
         boolean completePackages = deliveries.size() == packages.size();
         Step step = !completePickups ? Step.COLLECTION : current.step() == Step.REVIEW && !completePackages ? Step.DELIVERY : current.step();
         ManualDispatchDraft updated = new ManualDispatchDraft(current.id(), date, current.version() + 1, "DRAFT", step,
-                current.hub(), current.couriers(), packages, pickups, collections, deliveries, null);
+                current.hub(), current.couriers(), packages, pickups, collections, deliveries, null,
+                current.deliveryAutomationMode(), current.salariedDeliveryLoadPercent(), current.reliefDeliveryLoadPercent());
         drafts.update(updated, current.version());
         drafts.event(date, actor, "MANUAL_DISPATCH_INPUTS_UPDATED", Map.of("draftId", current.id(), "version", updated.version()));
     }
 
     @Transactional
     public ManualDispatchDraft create(CreateDispatchCommand command) {
+        return create(command, Map.of(), null);
+    }
+
+    @Transactional
+    public ManualDispatchDraft create(CreateDispatchCommand command, Map<UUID, CourierWorkType> courierWorkTypes,
+            DeliveryAutomationMode requestedMode) {
         if (command.serviceDate() == null || command.actorAccountId() == null
                 || command.idempotencyKey() == null || command.idempotencyKey().isBlank()
                 || command.idempotencyKey().length() > 100) {
             throw new DispatchInputException("La date et la clé de sécurité du dispatch sont obligatoires.");
         }
+        Map<UUID, CourierWorkType> overrides = courierWorkTypes == null ? Map.of() : courierWorkTypes;
+        if (overrides.size() > 98 || overrides.entrySet().stream().anyMatch(e -> e.getKey() == null
+                || e.getValue() == null || !command.courierIds().contains(e.getKey()))) {
+            throw new DispatchInputException("Le type doit concerner uniquement les livreurs sélectionnés.");
+        }
+        DeliveryAutomationMode mode = requestedMode == null ? DeliveryAutomationMode.AUTOMATIC : requestedMode;
+        Map<String, CourierWorkType> sortedOverrides = new TreeMap<>();
+        overrides.forEach((id, type) -> sortedOverrides.put(id.toString(), type));
+        String hash = hash(new CreationIdentity(command, mode, sortedOverrides));
         source.lockAdmissionGate();
-        String hash = hash(command);
-        var replay = drafts.replay(command.actorAccountId(), command.idempotencyKey(), hash);
+        // A pre-upgrade request without additive options may still replay its old
+        // snapshot. Explicit new options must participate in the identity check.
+        var replay = drafts.replay(command.actorAccountId(), command.idempotencyKey(), hash,
+                requestedMode == null && overrides.isEmpty() ? hash(command) : null);
         if (replay.isPresent()) return replay.get();
         var config = settings.find().orElseThrow();
         Location hub = reader.resolvedHub(command.hubOverride(), config.defaultHub());
@@ -116,15 +137,22 @@ public class ManualDispatchService {
                 .stream().map(selected -> {
                     Courier c = selected.courier();
                     return new DraftCourier(selected.profileId(), c.name(), selected.contact(), c.vehicleType(),
-                            c.maxWeightKg(), c.averageSpeedKmh(), c.departureAt(), c.departureLocation());
+                            c.maxWeightKg(), c.averageSpeedKmh(), c.departureAt(), c.departureLocation(), null,
+                            overrides.getOrDefault(selected.profileId(), selected.workType() == null
+                                    ? CourierWorkType.SALARIED : selected.workType()));
                 }).toList();
-        return start(command.serviceDate(), hub, couriers, command.actorAccountId(), command.idempotencyKey(), hash, null);
+        return start(command.serviceDate(), hub, couriers, command.actorAccountId(), command.idempotencyKey(), hash, null,
+                mode, config.salariedDeliveryLoadPercent(), config.reliefDeliveryLoadPercent());
     }
 
     private ManualDispatchDraft start(LocalDate date, Location hub, List<DraftCourier> couriers,
-            UUID actor, String key, String hash, ManualDispatchDraft previous) {
+            UUID actor, String key, String hash, ManualDispatchDraft previous, DeliveryAutomationMode mode,
+            BigDecimal salariedPercent, BigDecimal reliefPercent) {
+        List<DraftCourier> effectiveCouriers = previous != null ? couriers
+                : mode == DeliveryAutomationMode.AUTOMATIC
+                    ? automaticDeliveryLoads(couriers, salariedPercent, reliefPercent) : equalDeliveryLoads(couriers);
         List<DispatchSourcePackage> packages = source.findPending(date);
-        Set<UUID> selectedIds = couriers.stream().map(DraftCourier::courierId).collect(Collectors.toSet());
+        Set<UUID> selectedIds = effectiveCouriers.stream().map(DraftCourier::courierId).collect(Collectors.toSet());
         if (packages.stream().anyMatch(p -> p.heldByCourierId() != null && !selectedIds.contains(p.heldByCourierId()))) {
             throw new DispatchInputException("Ajoutez aux livreurs actifs chaque livreur qui détient déjà un colis.");
         }
@@ -132,14 +160,15 @@ public class ManualDispatchService {
         if (packages.isEmpty()) throw new DispatchInputException("Aucun colis normal n'est en attente pour cette date.");
         List<Pickup> pickups = groupedPickups(packages);
         ManualDispatchDraft draft = new ManualDispatchDraft(UUID.randomUUID(), date, 0, "DRAFT", Step.COLLECTION,
-                hub, couriers, packages, pickups, List.of(), List.of(), null);
+                hub, effectiveCouriers, packages, pickups, List.of(), List.of(), null, mode, salariedPercent, reliefPercent);
         if (previous != null) {
             if (!packageIds(previous).equals(packageIds(draft))) {
                 throw new DispatchConflictException("La liste des colis a changé. Recommencez la préparation du dispatch.");
             }
             // Retain group IDs/layout, while keeping authorized commercial corrections.
             draft = new ManualDispatchDraft(draft.id(), date, 0, "DRAFT", Step.REVIEW,
-                    hub, couriers, currentDetails(previous).packages(), previous.pickups(), previous.collections(), previous.deliveries(), null);
+                    hub, effectiveCouriers, currentDetails(previous).packages(), previous.pickups(), previous.collections(), previous.deliveries(), null,
+                    mode, salariedPercent, reliefPercent);
         }
         drafts.insert(draft, actor, key, hash);
         // Admissions for normal requests are closed, but independent express activity remains available.
@@ -151,10 +180,20 @@ public class ManualDispatchService {
     @Transactional
     public ManualDispatchDraft save(UUID id, long version, Step step, List<DraftCourier> couriers,
             List<Collection> collections, List<Delivery> deliveries, UUID actor) {
+        return save(id, version, step, couriers, collections, deliveries, null, actor);
+    }
+
+    @Transactional
+    public ManualDispatchDraft save(UUID id, long version, Step step, List<DraftCourier> couriers,
+            List<Collection> collections, List<Delivery> deliveries, DeliveryAutomationMode requestedMode, UUID actor) {
         source.lockAdmissionGate();
         ManualDispatchDraft current = editable(id, version);
         List<DraftCourier> departures = validateDepartures(current, couriers);
-        ManualDispatchDraft next = current.withLayout(version + 1, "DRAFT", step, departures, collections, deliveries, null);
+        DeliveryAutomationMode mode = requestedMode == null ? current.deliveryAutomationMode() : requestedMode;
+        if (mode == DeliveryAutomationMode.AUTOMATIC) {
+            departures = automaticDeliveryLoads(departures, current.salariedDeliveryLoadPercent(), current.reliefDeliveryLoadPercent());
+        }
+        ManualDispatchDraft next = current.withLayout(version + 1, "DRAFT", step, departures, collections, deliveries, null, mode);
         validateLayout(next, false);
         drafts.update(next, version);
         drafts.event(next.serviceDate(), actor, "MANUAL_DISPATCH_DRAFT_SAVED", Map.of("draftId", id, "version", next.version()));
@@ -199,7 +238,7 @@ public class ManualDispatchService {
         plans.reservePackages(planId, draft.packages().stream().map(DispatchSourcePackage::packageId).toList());
         plans.saveSelectedCouriers(planId, draft.couriers().stream().map(c -> new SelectedCourierSnapshot(c.courierId(),
                 c.contact(), new Courier(c.courierId().toString(), c.name(), c.vehicleType(), c.maxWeightKg(),
-                        c.averageSpeedKmh(), c.departureAt(), c.departure()))).toList());
+                        c.averageSpeedKmh(), c.departureAt(), c.departure()), c.effectiveWorkType())).toList());
         Map<UUID, UUID> collector = collectors(draft);
         Map<UUID, Delivery> distributor = draft.deliveries().stream().collect(Collectors.toMap(Delivery::packageId, Function.identity()));
         plans.savePackageOutcomes(planId, draft.packages().stream().map(p -> {
@@ -258,7 +297,8 @@ public class ManualDispatchService {
         // Nested control transaction participates here: if start fails the old plan remains intact.
         controls.cancel(planId, version, "Réouverture dans l'éditeur manuel", actor);
         return start(previous.serviceDate(), previous.hub(), previous.couriers(), actor,
-                "edit-" + UUID.randomUUID(), hash(previous), previous);
+                "edit-" + UUID.randomUUID(), hash(previous), previous, previous.deliveryAutomationMode(),
+                previous.salariedDeliveryLoadPercent(), previous.reliefDeliveryLoadPercent());
     }
 
     private ManualDispatchDraft editable(UUID id, long version) {
@@ -280,6 +320,9 @@ public class ManualDispatchService {
                 throw new DispatchInputException("Un livreur est présent plusieurs fois.");
             }
         }
+        // Older clients submit departures without the additive preference field. They
+        // must not silently erase preferences already stored by a newer client.
+        boolean preserveLoads = submitted.stream().allMatch(c -> c.deliveryLoadPercent() == null);
         return draft.couriers().stream().map(saved -> {
             DraftCourier c = byId.get(saved.courierId());
             if (c == null) throw new DispatchInputException("Un livreur du brouillon est absent.");
@@ -288,8 +331,85 @@ public class ManualDispatchService {
                 throw new DispatchInputException("Le départ du livreur doit avoir lieu à la date d'activité.");
             }
             return new DraftCourier(saved.courierId(), saved.name(), saved.contact(), saved.vehicleType(),
-                    saved.maxWeightKg(), saved.averageSpeedKmh(), c.departureAt().atZoneSameInstant(ANTANANARIVO).toOffsetDateTime(), c.departure());
+                    saved.maxWeightKg(), saved.averageSpeedKmh(), c.departureAt().atZoneSameInstant(ANTANANARIVO).toOffsetDateTime(),
+                    c.departure(), preserveLoads ? saved.deliveryLoadPercent() : c.deliveryLoadPercent(),
+                    c.workType() == null ? saved.workType() : c.workType());
         }).toList();
+    }
+
+    /** Integer hundredths avoid 33.33 + 33.33 + 33.33 rounding below 100. */
+    static List<DraftCourier> equalDeliveryLoads(List<DraftCourier> couriers) {
+        if (couriers.isEmpty() || couriers.size() > 10_000) {
+            throw new DispatchInputException("Sélectionnez entre 1 et 10000 livreurs pour répartir la charge.");
+        }
+        int base = 10_000 / couriers.size(), remainder = 10_000 % couriers.size();
+        List<DraftCourier> result = new ArrayList<>();
+        for (int i = 0; i < couriers.size(); i++) {
+            DraftCourier c = couriers.get(i);
+            result.add(new DraftCourier(c.courierId(), c.name(), c.contact(), c.vehicleType(),
+                    c.maxWeightKg(), c.averageSpeedKmh(), c.departureAt(), c.departure(),
+                    BigDecimal.valueOf(base + (i < remainder ? 1 : 0), 2), c.workType()));
+        }
+        return List.copyOf(result);
+    }
+
+    /** Allocate integer hundredths independently within both groups. UUID text
+     * ordering keeps rounding deterministic across client and server, regardless
+     * of the order in which the active couriers were selected. */
+    static List<DraftCourier> automaticDeliveryLoads(List<DraftCourier> couriers,
+            BigDecimal salariedPercent, BigDecimal reliefPercent) {
+        if (couriers.isEmpty() || couriers.size() > 98) {
+            throw new DispatchInputException("Sélectionnez entre 1 et 98 livreurs pour répartir la charge.");
+        }
+        if (!validGroupPercent(salariedPercent) || !validGroupPercent(reliefPercent)
+                || salariedPercent.add(reliefPercent).compareTo(BigDecimal.valueOf(100)) != 0) {
+            throw new DispatchInputException("Les parts salariés et secours doivent être comprises entre 1 et 99 % et totaliser 100 %.");
+        }
+        Map<CourierWorkType, List<DraftCourier>> groups = couriers.stream()
+                .collect(Collectors.groupingBy(DraftCourier::effectiveWorkType));
+        Map<UUID, BigDecimal> shares = new HashMap<>();
+        for (var group : groups.entrySet()) {
+            List<DraftCourier> ordered = group.getValue().stream()
+                    .sorted(Comparator.comparing(c -> c.courierId().toString())).toList();
+            int total = groups.size() == 1 ? 10_000
+                    : (group.getKey() == CourierWorkType.SALARIED ? salariedPercent : reliefPercent)
+                        .movePointRight(2).intValueExact();
+            int base = total / ordered.size(), remainder = total % ordered.size();
+            for (int i = 0; i < ordered.size(); i++) {
+                shares.put(ordered.get(i).courierId(), BigDecimal.valueOf(base + (i < remainder ? 1 : 0), 2));
+            }
+        }
+        List<DraftCourier> result = couriers.stream().map(c -> new DraftCourier(c.courierId(), c.name(), c.contact(),
+                c.vehicleType(), c.maxWeightKg(), c.averageSpeedKmh(), c.departureAt(), c.departure(),
+                shares.get(c.courierId()), c.effectiveWorkType())).toList();
+        validateDeliveryLoads(result);
+        return result;
+    }
+
+    private static boolean validGroupPercent(BigDecimal percent) {
+        return percent != null && percent.compareTo(BigDecimal.ONE) >= 0
+                && percent.compareTo(BigDecimal.valueOf(99)) <= 0 && percent.stripTrailingZeros().scale() <= 2;
+    }
+
+    /** Preferences guide automatic proposals, never constrain manual assignments. */
+    static void validateDeliveryLoads(List<DraftCourier> couriers) {
+        long configured = couriers.stream().filter(c -> c.deliveryLoadPercent() != null).count();
+        if (configured == 0) return; // Legacy snapshots retain implicit equal shares.
+        if (configured != couriers.size()) {
+            throw new DispatchInputException("Indiquez une part de charge pour chaque livreur.");
+        }
+        BigDecimal total = BigDecimal.ZERO;
+        for (DraftCourier courier : couriers) {
+            BigDecimal share = courier.deliveryLoadPercent();
+            if (share.signum() <= 0 || share.compareTo(BigDecimal.valueOf(100)) > 0
+                    || share.stripTrailingZeros().scale() > 2) {
+                throw new DispatchInputException("La charge de chaque livreur doit être supérieure à 0 et au plus égale à 100 %, avec deux décimales maximum.");
+            }
+            total = total.add(share);
+        }
+        if (total.compareTo(BigDecimal.valueOf(100)) != 0) {
+            throw new DispatchInputException("La somme des charges des livreurs doit être égale à 100 %.");
+        }
     }
 
     static List<Pickup> groupedPickups(List<DispatchSourcePackage> packages) {
@@ -309,6 +429,7 @@ public class ManualDispatchService {
         if (draft.step() == null || draft.collections() == null || draft.deliveries() == null) {
             throw new DispatchInputException("La répartition est incomplète.");
         }
+        validateDeliveryLoads(draft.couriers());
         Set<UUID> couriers = draft.couriers().stream().map(DraftCourier::courierId).collect(Collectors.toSet());
         for (DispatchSourcePackage p : draft.packages()) {
             if (p.heldByCourierId() != null && !couriers.contains(p.heldByCourierId())) {
@@ -407,4 +528,7 @@ public class ManualDispatchService {
                     .digest(mapper.writeValueAsBytes(value)));
         } catch (java.security.NoSuchAlgorithmException e) { throw new IllegalStateException(e); }
     }
+
+    private record CreationIdentity(CreateDispatchCommand command, DeliveryAutomationMode mode,
+            Map<String, CourierWorkType> courierWorkTypes) { }
 }

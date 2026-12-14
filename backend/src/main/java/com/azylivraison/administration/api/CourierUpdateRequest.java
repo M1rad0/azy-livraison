@@ -13,6 +13,7 @@ import jakarta.validation.constraints.PositiveOrZero;
 import jakarta.validation.constraints.Size;
 
 import com.azylivraison.planning.domain.VehicleType;
+import com.azylivraison.administration.domain.CourierWorkType;
 
 public record CourierUpdateRequest(
         UUID accountId,
@@ -48,7 +49,8 @@ public record CourierUpdateRequest(
         @Valid
         ConfirmedLocationRequest departureLocation,
         @PositiveOrZero(message = "La version ne peut pas être négative.")
-        Long version) {
+        Long version,
+        CourierWorkType workType) {
 
     @AssertTrue(message = "Renseignez une fraction complète et inférieure ou égale à 1.")
     public boolean isCommissionFractionValid() {

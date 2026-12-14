@@ -35,11 +35,16 @@ public class ManualDispatchDraftRepository {
     }
 
     public Optional<ManualDispatchDraft> replay(UUID actor, String key, String hash) {
+        return replay(actor, key, hash, null);
+    }
+
+    public Optional<ManualDispatchDraft> replay(UUID actor, String key, String hash, String legacyHash) {
         List<ManualDispatchDraft> rows = jdbc.query("""
                 SELECT snapshot_json, request_hash FROM manual_dispatch_draft
                 WHERE actor_account_id = ? AND idempotency_key = ?
                 """, (rs, n) -> {
-            if (!hash.equals(rs.getString("request_hash"))) {
+            String storedHash = rs.getString("request_hash");
+            if (!hash.equals(storedHash) && (legacyHash == null || !legacyHash.equals(storedHash))) {
                 throw new DispatchConflictException("Cette clé a déjà été utilisée avec une autre sélection.");
             }
             return readSnapshot(rs.getString("snapshot_json"));
@@ -96,7 +101,8 @@ public class ManualDispatchDraftRepository {
                                 metadata == null ? p.deliveryComment() : metadata.comment(), p.finalOutcome());
                 }).toList();
                 return new ManualDispatchDraft(draft.id(), draft.serviceDate(), draft.version(), draft.status(), draft.step(),
-                        draft.hub(), draft.couriers(), packages, draft.pickups(), draft.collections(), draft.deliveries(), draft.finalPlanId());
+                        draft.hub(), draft.couriers(), packages, draft.pickups(), draft.collections(), draft.deliveries(), draft.finalPlanId(),
+                        draft.deliveryAutomationMode(), draft.salariedDeliveryLoadPercent(), draft.reliefDeliveryLoadPercent());
             }
         }
         return draft;

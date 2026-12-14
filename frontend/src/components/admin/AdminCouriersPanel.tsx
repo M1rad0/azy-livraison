@@ -21,6 +21,7 @@ import {
   updateCourier,
   type Courier,
   type CourierInput,
+  type CourierWorkType,
   type VehiclePreset,
   type VehicleType,
 } from '../../api/admin'
@@ -45,6 +46,7 @@ interface CourierDraft {
   payoutAccountHolder: string
   payoutNumber: string
   active: boolean
+  workType: CourierWorkType
   vehicleType: VehicleType
   maxWeightKg: string
   averageSpeedKmh: string
@@ -65,6 +67,7 @@ function emptyDraft(): CourierDraft {
     payoutAccountHolder: '',
     payoutNumber: '',
     active: true,
+    workType: 'SALARIED',
     vehicleType: 'MOTO',
     maxWeightKg: '',
     averageSpeedKmh: '',
@@ -86,6 +89,7 @@ function courierDraft(courier: Courier): CourierDraft {
     payoutAccountHolder: courier.payoutDestination?.accountHolder ?? '',
     payoutNumber: courier.payoutDestination?.number ?? '',
     active: courier.active,
+    workType: courier.workType ?? 'SALARIED',
     vehicleType: courier.vehicleType,
     maxWeightKg: courier.maxWeightKg?.toString() ?? '',
     averageSpeedKmh: courier.averageSpeedKmh?.toString() ?? '',
@@ -196,6 +200,7 @@ function CourierEditor({
         number: normalizePhoneNumber(draft.payoutNumber),
       } : null,
       active: draft.active,
+      workType: draft.workType,
       vehicleType: draft.vehicleType,
       maxWeightKg: positiveNumber(draft.maxWeightKg),
       averageSpeedKmh: positiveNumber(draft.averageSpeedKmh),
@@ -249,6 +254,13 @@ function CourierEditor({
               <input min="0.01" step="0.01" type="number" value={draft.averageSpeedKmh} onChange={(event) => setDraft({ ...draft, averageSpeedKmh: event.target.value })} placeholder={preset ? `${preset.averageSpeedKmh} km/h par défaut` : 'km/h'} />
             </label>
           </div>
+          <section className="admin-courier-payout-fields" aria-labelledby="courier-work-type-title">
+            <header><UserRound aria-hidden="true" /><div><strong id="courier-work-type-title">Type de livreur</strong><small>Choix par défaut, ajustable pour chaque journée</small></div></header>
+            <div className="admin-segmented" role="group" aria-label="Type de livreur">
+              <button type="button" className={draft.workType === 'SALARIED' ? 'is-active' : undefined} aria-pressed={draft.workType === 'SALARIED'} onClick={() => setDraft({ ...draft, workType: 'SALARIED' })}>Salarié</button>
+              <button type="button" className={draft.workType === 'RELIEF' ? 'is-active' : undefined} aria-pressed={draft.workType === 'RELIEF'} onClick={() => setDraft({ ...draft, workType: 'RELIEF' })}>Secours</button>
+            </div>
+          </section>
           <section className="admin-courier-payout-fields">
             <header><WalletCards aria-hidden="true" /><div><strong>Numéro de versement</strong><small>Facultatif · utilisé pour les transferts de caisse</small></div></header>
             <div className="admin-form-grid">
@@ -311,7 +323,7 @@ export function AdminCouriersPanel({ accessToken, couriers, presets, onSaved }: 
             <article className={!courier.active ? 'is-disabled' : undefined} key={courier.id}>
               <header>
                 <div className="admin-courier-avatar"><Bike aria-hidden="true" /></div>
-                <div><small>{vehicleLabel(courier.vehicleType)}</small><strong>{courier.name}</strong>{(courier.phoneNumber ?? courier.contact) && <span><Phone aria-hidden="true" />{courier.phoneNumber ?? courier.contact}</span>}</div>
+                <div><small>{vehicleLabel(courier.vehicleType)} · {courier.workType === 'RELIEF' ? 'Secours' : 'Salarié'}</small><strong>{courier.name}</strong>{(courier.phoneNumber ?? courier.contact) && <span><Phone aria-hidden="true" />{courier.phoneNumber ?? courier.contact}</span>}</div>
                 <span className={`admin-chip ${courier.active ? 'admin-chip--ready' : ''}`}>{courier.active ? 'Actif' : 'Désactivé'}</span>
               </header>
               <dl>

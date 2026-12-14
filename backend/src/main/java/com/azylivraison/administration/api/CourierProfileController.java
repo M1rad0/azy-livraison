@@ -53,7 +53,8 @@ public class CourierProfileController {
                 request.fuelEfficiencyKmPerLiter(),
                 request.fuelPricePerLiterAriary(),
                 request.defaultDepartureTime(),
-                request.departureLocation().toDomain())));
+                request.departureLocation().toDomain(),
+                request.workType())));
         return ResponseEntity.created(URI.create("/api/admin/couriers/" + response.id())).body(response);
     }
 
@@ -82,7 +83,8 @@ public class CourierProfileController {
                 request.fuelEfficiencyKmPerLiter(),
                 request.fuelPricePerLiterAriary(),
                 request.defaultDepartureTime(),
-                request.departureLocation().toDomain()), request.version()));
+                request.departureLocation().toDomain(),
+                request.workType()), request.version()));
     }
 
     @RequestMapping(path = "/{id}/disable", method = {RequestMethod.POST, RequestMethod.PATCH})

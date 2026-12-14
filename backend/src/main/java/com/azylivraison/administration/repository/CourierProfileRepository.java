@@ -10,6 +10,7 @@ import java.util.UUID;
 import com.azylivraison.administration.domain.ConfirmedLocation;
 import com.azylivraison.administration.domain.CourierProfile;
 import com.azylivraison.administration.domain.CourierPayoutDestination;
+import com.azylivraison.administration.domain.CourierWorkType;
 import com.azylivraison.planning.domain.VehicleType;
 
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -21,7 +22,7 @@ public class CourierProfileRepository {
     private static final String SELECT_COLUMNS = """
             SELECT id, account_id, name, contact, phone_number,
                    payout_operator, payout_account_holder, payout_number,
-                   active, vehicle_type,
+                   active, vehicle_type, work_type,
                    max_weight_kg_override, average_speed_kmh_override,
                    commission_numerator_override, commission_denominator_override,
                    fuel_reimbursement_enabled_override,
@@ -59,7 +60,7 @@ public class CourierProfileRepository {
                 INSERT INTO courier_profile (
                     id, account_id, name, contact, phone_number,
                     payout_operator, payout_account_holder, payout_number,
-                    active, vehicle_type,
+                    active, vehicle_type, work_type,
                     max_weight_kg_override, average_speed_kmh_override,
                     commission_numerator_override, commission_denominator_override,
                     fuel_reimbursement_enabled_override,
@@ -68,7 +69,7 @@ public class CourierProfileRepository {
                     default_departure_time,
                     departure_location_label, departure_location_query,
                     departure_latitude, departure_longitude, version
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
                 """,
                 courier.id(),
                 courier.accountId(),
@@ -80,6 +81,7 @@ public class CourierProfileRepository {
                 courier.payoutDestination() == null ? null : courier.payoutDestination().number(),
                 courier.active(),
                 courier.vehicleType().name(),
+                courier.workType().name(),
                 courier.maxWeightKg(),
                 courier.averageSpeedKmh(),
                 courier.commissionNumerator(),
@@ -106,6 +108,7 @@ public class CourierProfileRepository {
                     payout_number = ?,
                     active = ?,
                     vehicle_type = ?,
+                    work_type = ?,
                     max_weight_kg_override = ?,
                     average_speed_kmh_override = ?,
                     commission_numerator_override = ?,
@@ -131,6 +134,7 @@ public class CourierProfileRepository {
                 courier.payoutDestination() == null ? null : courier.payoutDestination().number(),
                 courier.active(),
                 courier.vehicleType().name(),
+                courier.workType().name(),
                 courier.maxWeightKg(),
                 courier.averageSpeedKmh(),
                 courier.commissionNumerator(),
@@ -182,7 +186,8 @@ public class CourierProfileRepository {
                         resultSet.getDouble("departure_longitude")),
                 resultSet.getLong("version"),
                 resultSet.getTimestamp("created_at").toInstant(),
-                resultSet.getTimestamp("updated_at").toInstant());
+                resultSet.getTimestamp("updated_at").toInstant(),
+                CourierWorkType.valueOf(resultSet.getString("work_type")));
     }
 
     private CourierPayoutDestination payoutDestination(ResultSet resultSet) throws SQLException {

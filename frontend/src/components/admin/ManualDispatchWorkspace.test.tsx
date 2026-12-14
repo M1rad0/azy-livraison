@@ -1,9 +1,9 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ManualDispatchWorkspace, ManualDispatchReview } from './ManualDispatchWorkspace'
+import { clearPendingDeliveryLoadEdits, ManualDispatchWorkspace, ManualDispatchReview } from './ManualDispatchWorkspace'
 import { assignPoint, changeManualStep } from './manualDispatchLayout'
 import { draftFixture } from './manualDispatch.fixtures'
-import { finalizeManualDraft, saveManualDraft } from '../../api/manualDispatch'
+import { finalizeManualDraft, getActiveManualDraft, saveManualDraft } from '../../api/manualDispatch'
 import { automaticallyAssignPhase } from './manualDispatchAutomatic'
 
 vi.mock('./ManualDispatchMap', () => ({ ManualDispatchMap: ({ onSelect }: { onSelect: (id: string) => void }) => <div>Carte de test<button type="button" onClick={() => onSelect('r1')}>Sélectionner le retrait sur la carte</button></div> }))
@@ -13,6 +13,10 @@ vi.mock('../../api/manualDispatch', () => ({
 }))
 vi.mock('./manualDispatchAutomatic', () => ({ automaticallyAssignPhase: vi.fn() }))
 
+function deliveryDraft() {
+  return changeManualStep(assignPoint(assignPoint(draftFixture(), 'COLLECTION', 'r1', 'c1'), 'COLLECTION', 'r2', 'c2'), 'DELIVERY')
+}
+
 describe('espace de dispatch manuel', () => {
   beforeEach(() => {
     vi.mocked(saveManualDraft).mockImplementation(async (id, version, layout) => ({ ...draftFixture(), id, ...layout, version: version + 1 }))
@@ -21,7 +25,267 @@ describe('espace de dispatch manuel', () => {
       ? assignPoint(assignPoint(draft, phase, 'r1', 'c1'), phase, 'r2', 'c2')
       : assignPoint(draft, phase, 'p2', 'c2'))
   })
-  afterEach(() => { cleanup(); vi.clearAllMocks(); vi.restoreAllMocks() })
+  afterEach(() => { cleanup(); clearPendingDeliveryLoadEdits('draft-1'); vi.useRealTimers(); vi.clearAllMocks(); vi.restoreAllMocks() })
+
+  it('calcule les charges du mode automatique et permet de changer le type uniquement pour la journée', async () => {
+    const draft = deliveryDraft()
+    draft.deliveryAutomationMode = 'AUTOMATIC'
+    draft.salariedDeliveryLoadPercent = 80; draft.reliefDeliveryLoadPercent = 20
+    draft.couriers[0] = { ...draft.couriers[0], workType: 'SALARIED', deliveryLoadPercent: 40 }
+    draft.couriers[1] = { ...draft.couriers[1], workType: 'RELIEF', deliveryLoadPercent: 20 }
+    draft.couriers.push({ ...draft.couriers[0], courierId: 'c3', name: 'Lova' })
+    const before = structuredClone(draft)
+    render(<ManualDispatchWorkspace accessToken="token" draft={draft} onDraftChange={vi.fn()} onFinalized={vi.fn()} onCancelled={vi.fn()} />)
+    expect(screen.getByRole('button', { name: /^Automatique$/ })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByLabelText('Charge de Baptiste')).toHaveAttribute('readonly')
+    expect(screen.getByLabelText('Charge de Baptiste')).toHaveValue('40')
+    fireEvent.click(within(screen.getByRole('group', { name: 'Type de Baptiste' })).getByRole('button', { name: 'Secours' }))
+    expect(screen.getByLabelText('Charge de Baptiste')).toHaveValue('10')
+    expect(screen.getByLabelText('Charge de Jean')).toHaveValue('10')
+    expect(screen.getByLabelText('Charge de Lova')).toHaveValue('80')
+    fireEvent.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(saveManualDraft).toHaveBeenCalledWith(draft.id, draft.version, expect.objectContaining({
+      deliveryAutomationMode: 'AUTOMATIC', collections: before.collections, deliveries: before.deliveries,
+      couriers: [expect.objectContaining({ courierId: 'c1', workType: 'RELIEF', deliveryLoadPercent: 10 }),
+        expect.objectContaining({ courierId: 'c2', workType: 'RELIEF', deliveryLoadPercent: 10 }),
+        expect.objectContaining({ courierId: 'c3', workType: 'SALARIED', deliveryLoadPercent: 80 })],
+    }), 'token'))
+    expect(draft).toEqual(before)
+    expect(automaticallyAssignPhase).not.toHaveBeenCalled()
+  })
+
+  it('rétablit 100 % pour un seul groupe et passe en semi-auto sans bouger les colis', async () => {
+    const draft = deliveryDraft()
+    draft.deliveryAutomationMode = 'AUTOMATIC'
+    draft.couriers.forEach((courier, index) => { courier.workType = index ? 'RELIEF' : 'SALARIED'; courier.deliveryLoadPercent = index ? 30 : 70 })
+    render(<ManualDispatchWorkspace accessToken="token" draft={draft} onDraftChange={vi.fn()} onFinalized={vi.fn()} onCancelled={vi.fn()} />)
+    fireEvent.click(within(screen.getByRole('group', { name: 'Type de Jean' })).getByRole('button', { name: 'Salarié' }))
+    expect(screen.getByLabelText('Charge de Baptiste')).toHaveValue('50')
+    expect(screen.getByLabelText('Charge de Jean')).toHaveValue('50')
+    fireEvent.click(screen.getByRole('button', { name: 'Semi-auto' }))
+    expect(screen.getByLabelText('Charge de Baptiste')).not.toHaveAttribute('readonly')
+    fireEvent.change(screen.getByLabelText('Charge de Baptiste'), { target: { value: '60' } })
+    fireEvent.change(screen.getByLabelText('Charge de Jean'), { target: { value: '40' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(saveManualDraft).toHaveBeenCalledWith(draft.id, draft.version, expect.objectContaining({
+      deliveryAutomationMode: 'CUSTOM', deliveries: draft.deliveries,
+      couriers: [expect.objectContaining({ deliveryLoadPercent: 60 }), expect.objectContaining({ deliveryLoadPercent: 40 })],
+    }), 'token'))
+    expect(automaticallyAssignPhase).not.toHaveBeenCalled()
+  })
+
+  it('permet de quitter une saisie semi-auto invalide pour revenir au calcul automatique', () => {
+    const draft = deliveryDraft()
+    draft.couriers[0].workType = 'SALARIED'; draft.couriers[1].workType = 'RELIEF'
+    render(<ManualDispatchWorkspace accessToken="token" draft={draft} onDraftChange={vi.fn()} onFinalized={vi.fn()} onCancelled={vi.fn()} />)
+    fireEvent.change(screen.getByLabelText('Charge de Baptiste'), { target: { value: '' } })
+    expect(screen.getByRole('button', { name: 'Enregistrer' })).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: /^Automatique$/ }))
+    expect(screen.getByLabelText('Charge de Baptiste')).toHaveValue('70')
+    expect(screen.getByLabelText('Charge de Jean')).toHaveValue('30')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Enregistrer' })).toBeEnabled()
+  })
+
+  it('affiche des charges égales exactes pour les anciens brouillons sans les modifier à leur ouverture', () => {
+    const draft = deliveryDraft()
+    draft.couriers.push({ ...draft.couriers[0], courierId: 'c3', name: 'Lova' })
+    render(<ManualDispatchWorkspace accessToken="token" draft={draft} onDraftChange={vi.fn()} onFinalized={vi.fn()} onCancelled={vi.fn()} />)
+    expect(screen.getByLabelText('Charge de Baptiste')).toHaveValue('33.34')
+    expect(screen.getByLabelText('Charge de Jean')).toHaveValue('33.33')
+    expect(screen.getByLabelText('Charge de Lova')).toHaveValue('33.33')
+    expect(screen.getByText('Total : 100 %')).toBeInTheDocument()
+    expect(screen.getAllByText('Environ 1 colis')).toHaveLength(3)
+    expect(saveManualDraft).not.toHaveBeenCalled()
+    expect(automaticallyAssignPhase).not.toHaveBeenCalled()
+  })
+
+  it('ne propose les charges que pour les livraisons et conserve le fonctionnement des récupérations', () => {
+    render(<ManualDispatchWorkspace accessToken="token" draft={draftFixture()} onDraftChange={vi.fn()} onFinalized={vi.fn()} onCancelled={vi.fn()} />)
+    expect(screen.queryByRole('region', { name: 'Charge des livraisons' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Répartition automatique des récupérations' })).toBeEnabled()
+  })
+
+  it('enregistre une répartition valide sans modifier les affectations manuelles', async () => {
+    const draft = deliveryDraft()
+    const { container } = render(<ManualDispatchWorkspace accessToken="token" draft={draft} onDraftChange={vi.fn()} onFinalized={vi.fn()} onCancelled={vi.fn()} />)
+    fireEvent.change(screen.getByLabelText('Charge de Baptiste'), { target: { value: '70' } })
+    expect(screen.getByRole('button', { name: 'Enregistrer' })).toBeDisabled()
+    fireEvent.change(screen.getByLabelText('Charge de Jean'), { target: { value: '30' } })
+    expect(within(container.querySelectorAll('.manual-lane')[0] as HTMLElement).getByText('2 colis')).toBeInTheDocument()
+    expect(within(container.querySelectorAll('.manual-lane')[1] as HTMLElement).getByText('1 colis')).toBeInTheDocument()
+    expect(automaticallyAssignPhase).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(saveManualDraft).toHaveBeenCalledWith(draft.id, draft.version, {
+      step: 'DELIVERY', collections: draft.collections, deliveries: draft.deliveries,
+      couriers: [{ ...draft.couriers[0], deliveryLoadPercent: 70 }, { ...draft.couriers[1], deliveryLoadPercent: 30 }],
+    }, 'token'))
+  })
+
+  it('bloque navigation, fermeture, calcul et sauvegardes tant que le total est invalide, sans perdre la saisie', async () => {
+    vi.useFakeTimers()
+    const onClose = vi.fn()
+    const { unmount } = render(<ManualDispatchWorkspace accessToken="token" draft={deliveryDraft()} onDraftChange={vi.fn()} onFinalized={vi.fn()} onCancelled={vi.fn()} onClose={onClose} />)
+    fireEvent.change(screen.getByLabelText('Heure de départ de Baptiste'), { target: { value: '07:30' } })
+    fireEvent.change(screen.getByLabelText('Charge de Baptiste'), { target: { value: '70' } })
+    expect(screen.getByRole('alert')).toHaveTextContent('Le total des charges doit être égal à 100 %.')
+    expect(screen.getByRole('alert')).toHaveTextContent('Les modifications restent à l’écran')
+    expect(screen.getByText('Total : 120 %')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Enregistrer' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Fermer' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Retour' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Vérifier le dispatch' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Répartition automatique des livraisons' })).toBeDisabled()
+    await act(async () => { vi.advanceTimersByTime(1500) })
+    expect(saveManualDraft).not.toHaveBeenCalled()
+    expect(automaticallyAssignPhase).not.toHaveBeenCalled()
+    const leave = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(leave)
+    expect(leave.defaultPrevented).toBe(true)
+    expect(screen.getByLabelText('Charge de Baptiste')).toHaveValue('70')
+    expect(screen.getByLabelText('Heure de départ de Baptiste')).toHaveValue('07:30')
+    unmount()
+    expect(saveManualDraft).not.toHaveBeenCalled()
+    expect(onClose).not.toHaveBeenCalled()
+  })
+
+  it('reprend la sauvegarde automatique après correction et conserve les autres modifications en attente', async () => {
+    vi.useFakeTimers()
+    render(<ManualDispatchWorkspace accessToken="token" draft={deliveryDraft()} onDraftChange={vi.fn()} onFinalized={vi.fn()} onCancelled={vi.fn()} />)
+    fireEvent.change(screen.getByLabelText('Heure de départ de Baptiste'), { target: { value: '07:30' } })
+    fireEvent.change(screen.getByLabelText('Charge de Baptiste'), { target: { value: '70' } })
+    await act(async () => { vi.advanceTimersByTime(1500) })
+    expect(saveManualDraft).not.toHaveBeenCalled()
+    fireEvent.change(screen.getByLabelText('Charge de Jean'), { target: { value: '30' } })
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    await act(async () => { vi.advanceTimersByTime(1500) })
+    expect(saveManualDraft).toHaveBeenCalledWith('draft-1', 0, expect.objectContaining({
+      couriers: [expect.objectContaining({ courierId: 'c1', deliveryLoadPercent: 70, departureAt: '2026-11-14T07:30:00+03:00' }),
+        expect.objectContaining({ courierId: 'c2', deliveryLoadPercent: 30 })],
+    }), 'token')
+  })
+
+  it('restaure la saisie incomplète et les autres modifications après un passage dans un autre onglet', async () => {
+    const props = { accessToken: 'token', onDraftChange: vi.fn(), onFinalized: vi.fn(), onCancelled: vi.fn() }
+    const first = render(<ManualDispatchWorkspace {...props} draft={deliveryDraft()} />)
+    fireEvent.change(screen.getByLabelText('Heure de départ de Baptiste'), { target: { value: '07:45' } })
+    fireEvent.change(screen.getByLabelText('Charge de Baptiste'), { target: { value: '70' } })
+    first.unmount()
+    expect(saveManualDraft).not.toHaveBeenCalled()
+    render(<ManualDispatchWorkspace {...props} draft={deliveryDraft()} />)
+    expect(screen.getByLabelText('Charge de Baptiste')).toHaveValue('70')
+    expect(screen.getByLabelText('Charge de Jean')).toHaveValue('50')
+    expect(screen.getByLabelText('Heure de départ de Baptiste')).toHaveValue('07:45')
+    expect(screen.getByRole('alert')).toHaveTextContent('Le total des charges doit être égal à 100 %.')
+    fireEvent.change(screen.getByLabelText('Charge de Jean'), { target: { value: '30' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(saveManualDraft).toHaveBeenCalledWith('draft-1', 0, expect.objectContaining({
+      couriers: [expect.objectContaining({ courierId: 'c1', deliveryLoadPercent: 70, departureAt: '2026-11-14T07:45:00+03:00' }),
+        expect.objectContaining({ courierId: 'c2', deliveryLoadPercent: 30 })],
+    }), 'token'))
+  })
+
+  it('abandonne le cache local lorsqu’une nouvelle version serveur remplace le brouillon', () => {
+    const props = { accessToken: 'token', onDraftChange: vi.fn(), onFinalized: vi.fn(), onCancelled: vi.fn() }
+    const first = render(<ManualDispatchWorkspace {...props} draft={deliveryDraft()} />)
+    fireEvent.change(screen.getByLabelText('Charge de Baptiste'), { target: { value: '70' } })
+    first.unmount()
+    const newer = deliveryDraft()
+    newer.version = 1
+    newer.couriers = newer.couriers.map((courier, index) => ({ ...courier, deliveryLoadPercent: index ? 75 : 25 }))
+    const second = render(<ManualDispatchWorkspace {...props} draft={newer} />)
+    expect(screen.getByLabelText('Charge de Baptiste')).toHaveValue('25')
+    expect(screen.getByLabelText('Charge de Jean')).toHaveValue('75')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    second.unmount()
+    render(<ManualDispatchWorkspace {...props} draft={deliveryDraft()} />)
+    expect(screen.getByLabelText('Charge de Baptiste')).toHaveValue('50')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('efface la saisie temporaire dès que les charges deviennent valides', () => {
+    const props = { accessToken: 'token', onDraftChange: vi.fn(), onFinalized: vi.fn(), onCancelled: vi.fn() }
+    const first = render(<ManualDispatchWorkspace {...props} draft={deliveryDraft()} />)
+    fireEvent.change(screen.getByLabelText('Charge de Baptiste'), { target: { value: '70' } })
+    fireEvent.change(screen.getByLabelText('Charge de Jean'), { target: { value: '30' } })
+    first.unmount()
+    expect(saveManualDraft).toHaveBeenCalledTimes(1)
+    render(<ManualDispatchWorkspace {...props} draft={deliveryDraft()} />)
+    expect(screen.getByLabelText('Charge de Baptiste')).toHaveValue('50')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('reprend les charges enregistrées et accepte une saisie décimale avec virgule', async () => {
+    const draft = deliveryDraft()
+    draft.couriers = draft.couriers.map((courier, index) => ({ ...courier, deliveryLoadPercent: index ? 30 : 70 }))
+    render(<ManualDispatchWorkspace accessToken="token" draft={draft} onDraftChange={vi.fn()} onFinalized={vi.fn()} onCancelled={vi.fn()} />)
+    expect(screen.getByLabelText('Charge de Baptiste')).toHaveValue('70')
+    expect(screen.getByLabelText('Charge de Jean')).toHaveValue('30')
+    fireEvent.change(screen.getByLabelText('Charge de Baptiste'), { target: { value: '66,67' } })
+    fireEvent.change(screen.getByLabelText('Charge de Jean'), { target: { value: '33,33' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(saveManualDraft).toHaveBeenCalledWith('draft-1', 0, expect.objectContaining({
+      couriers: [expect.objectContaining({ deliveryLoadPercent: 66.67 }), expect.objectContaining({ deliveryLoadPercent: 33.33 })],
+    }), 'token'))
+  })
+
+  it('remplace aussi la saisie des charges lors du rechargement après un conflit', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    vi.mocked(saveManualDraft).mockRejectedValueOnce(new Error('Rechargez le brouillon avant de continuer.'))
+    const newer = deliveryDraft()
+    newer.version = 4
+    newer.couriers = newer.couriers.map((courier, index) => ({ ...courier, deliveryLoadPercent: index ? 60 : 40 }))
+    vi.mocked(getActiveManualDraft).mockResolvedValueOnce(newer)
+    render(<ManualDispatchWorkspace accessToken="token" draft={deliveryDraft()} onDraftChange={vi.fn()} onFinalized={vi.fn()} onCancelled={vi.fn()} />)
+    fireEvent.change(screen.getByLabelText('Charge de Baptiste'), { target: { value: '70' } })
+    fireEvent.change(screen.getByLabelText('Charge de Jean'), { target: { value: '30' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Rechargez le brouillon')
+    fireEvent.click(screen.getByRole('button', { name: 'Recharger le brouillon' }))
+    await waitFor(() => expect(screen.getByLabelText('Charge de Baptiste')).toHaveValue('40'))
+    expect(screen.getByLabelText('Charge de Jean')).toHaveValue('60')
+    expect(screen.getByText('Total : 100 %')).toBeInTheDocument()
+  })
+
+  it.each(['', '0', '-1', '100.001', 'abc'])('garde une charge invalide « %s » à l’écran sans l’envoyer', (value) => {
+    render(<ManualDispatchWorkspace accessToken="token" draft={deliveryDraft()} onDraftChange={vi.fn()} onFinalized={vi.fn()} onCancelled={vi.fn()} />)
+    fireEvent.change(screen.getByLabelText('Charge de Baptiste'), { target: { value } })
+    expect(screen.getByLabelText('Charge de Baptiste')).toHaveValue(value)
+    expect(screen.getByLabelText('Charge de Baptiste')).toHaveAttribute('aria-invalid', 'true')
+    expect(screen.getByRole('button', { name: 'Répartition automatique des livraisons' })).toBeDisabled()
+    expect(saveManualDraft).not.toHaveBeenCalled()
+  })
+
+  it('rétablit des charges égales sans générer de nouvelle affectation', () => {
+    render(<ManualDispatchWorkspace accessToken="token" draft={deliveryDraft()} onDraftChange={vi.fn()} onFinalized={vi.fn()} onCancelled={vi.fn()} />)
+    fireEvent.change(screen.getByLabelText('Charge de Baptiste'), { target: { value: '' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Répartir également' }))
+    expect(screen.getByLabelText('Charge de Baptiste')).toHaveValue('50')
+    expect(screen.getByLabelText('Charge de Jean')).toHaveValue('50')
+    expect(screen.getByText('Total : 100 %')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(automaticallyAssignPhase).not.toHaveBeenCalled()
+  })
+
+  it('transmet les charges à la proposition puis annule uniquement ses affectations', async () => {
+    const draft = deliveryDraft()
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const { container } = render(<ManualDispatchWorkspace accessToken="token" draft={draft} onDraftChange={vi.fn()} onFinalized={vi.fn()} onCancelled={vi.fn()} />)
+    fireEvent.change(screen.getByLabelText('Charge de Baptiste'), { target: { value: '20' } })
+    fireEvent.change(screen.getByLabelText('Charge de Jean'), { target: { value: '80' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Répartition automatique des livraisons' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Annuler la proposition' })).toBeEnabled())
+    expect(automaticallyAssignPhase).toHaveBeenCalledWith(expect.objectContaining({
+      couriers: [expect.objectContaining({ deliveryLoadPercent: 20 }), expect.objectContaining({ deliveryLoadPercent: 80 })],
+    }), 'DELIVERY', 'token', expect.any(AbortSignal))
+    fireEvent.click(screen.getByRole('button', { name: 'Annuler la proposition' }))
+    expect(screen.getByLabelText('Charge de Baptiste')).toHaveValue('20')
+    expect(screen.getByLabelText('Charge de Jean')).toHaveValue('80')
+    expect(within(container.querySelectorAll('.manual-lane')[0] as HTMLElement).getByText('Destinataire 2')).toBeInTheDocument()
+    fireEvent.drop(container.querySelectorAll('.manual-lane')[1], { dataTransfer: { getData: () => 'package:p2' } })
+    expect(within(container.querySelectorAll('.manual-lane')[1] as HTMLElement).getByText('Destinataire 2')).toBeInTheDocument()
+    expect(screen.getByLabelText('Charge de Baptiste')).toHaveValue('20')
+  })
 
   it('reprend la carte blanche commune aux autres onglets administrateur', () => {
     render(<ManualDispatchWorkspace accessToken="token" draft={draftFixture()} onDraftChange={vi.fn()} onFinalized={vi.fn()} onCancelled={vi.fn()} />)

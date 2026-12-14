@@ -236,7 +236,7 @@ describe('payout planning and shared cash proposals', () => {
     const onBlockedChange = vi.fn()
     render(<CashBriefingPanel accessToken="token" planId="plan" onBlockedChange={onBlockedChange} />)
     expect(await screen.findByRole('spinbutton', { name: 'Montant du versement 1' })).toHaveValue(12000)
-    expect(onBlockedChange).toHaveBeenLastCalledWith(false)
+    await waitFor(() => expect(onBlockedChange).toHaveBeenLastCalledWith(false))
     markDirty()
     expect(screen.getByRole('alert')).toHaveTextContent('solde entier du vendeur')
     fireEvent.click(screen.getByRole('button', { name: 'Utiliser le solde entier' }))
