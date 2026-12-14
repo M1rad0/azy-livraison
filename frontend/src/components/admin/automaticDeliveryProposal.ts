@@ -2,7 +2,7 @@ import type { ManualDispatchDraft, ManualPackage } from '../../api/manualDispatc
 import { calculateRoutingMatrix } from '../../api/routing'
 import { deliveryAxes, validPosition } from './manualDispatchGeography'
 import { assignmentIds, packageCollector } from './manualDispatchLayout'
-import { deliveryLoadTargets, equalDeliveryLoadShares } from './deliveryLoadShares'
+import { automaticDeliveryLoadShares, deliveryLoadTargets, equalDeliveryLoadShares } from './deliveryLoadShares'
 import { axisPartitionCandidates } from './automaticAxisCandidates'
 import { relieveCourierRoutes } from './automaticCourierRelief'
 
@@ -33,6 +33,12 @@ function windowFor(item: ManualPackage): Task['window'] {
  * This bounded heuristic proposes a layout, never a guaranteed optimum or ETA. */
 export async function proposeDeliveryRoutes(draft: ManualDispatchDraft, token: string, signal?: AbortSignal): Promise<ManualDispatchDraft> {
   signal?.throwIfAborted()
+  if (draft.deliveryAutomationMode === 'AUTOMATIC') {
+    const shares = automaticDeliveryLoadShares(draft.couriers, draft.salariedDeliveryLoadPercent ?? 70, draft.reliefDeliveryLoadPercent ?? 30)
+    if (draft.couriers.some((courier) => courier.deliveryLoadPercent !== shares[courier.courierId])) {
+      draft = { ...draft, couriers: draft.couriers.map((courier) => ({ ...courier, deliveryLoadPercent: shares[courier.courierId] })) }
+    }
+  }
   if (draft.pickups.some((p) => !draft.collections.some((c) => c.pickupId === p.id))) {
     throw new Error('Affectez toutes les récupérations avant de répartir les livraisons.')
   }

@@ -10,6 +10,7 @@ import type { ClientContactNumber, ClientContactNumberInput, ClientDefaultPickup
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? '/api'
 
 export type VehicleType = 'MOTO' | 'BICYCLE'
+export type CourierWorkType = 'SALARIED' | 'RELIEF'
 export type DeliveryRequestStatus = 'PENDING' | 'PARTIALLY_DISPATCHED' | 'DISPATCHED' | 'CANCELLED'
 export type DeliveryPackageStatus = 'PENDING' | 'DISPATCHED' | 'UNASSIGNED'
 export type DeliveryPackageOutcome = 'DELIVERED' | 'CANCELLED' | 'POSTPONED' | 'RETURN_TO_SENDER'
@@ -172,6 +173,7 @@ export interface ExpressDelivery {
 
 export interface Courier {
   id: string
+  workType?: CourierWorkType
   accountId?: string
   name: string
   contact?: string
@@ -207,6 +209,7 @@ export interface CourierPayoutDestination {
 }
 
 export interface CourierInput {
+  workType?: CourierWorkType
   accountId?: string
   name: string
   contact?: string
@@ -236,6 +239,8 @@ export interface VehiclePreset {
 }
 
 export interface OperationalSettings {
+  salariedDeliveryLoadPercent?: number
+  reliefDeliveryLoadPercent?: number
   dailyPackageLimit: number
   defaultHub?: ConfirmedLocation
   defaultPackageWeightKg: number

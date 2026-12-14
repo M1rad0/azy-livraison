@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type DragEvent } from 'react'
-import { ArrowDown, ArrowUp, Check, Clock3, GripVertical, List, LoaderCircle, Map as MapIcon, Save, Trash2, Undo2, WandSparkles, X } from 'lucide-react'
-import type { DispatchPlan } from '../../api/admin'
-import { cancelManualDraft, finalizeManualDraft, getActiveManualDraft, saveManualDraft, type ManualDispatchDraft, type ManualDispatchStep } from '../../api/manualDispatch'
+import { ArrowDown, ArrowUp, Check, Clock3, GripVertical, List, LoaderCircle, Map as MapIcon, Save, SlidersHorizontal, Trash2, Undo2, WandSparkles, X } from 'lucide-react'
+import type { CourierWorkType, DispatchPlan } from '../../api/admin'
+import { cancelManualDraft, finalizeManualDraft, getActiveManualDraft, saveManualDraft, type DeliveryAutomationMode, type ManualDispatchDraft, type ManualDispatchStep } from '../../api/manualDispatch'
 import { LocationPicker } from '../LocationPicker'
 import { CourierCombobox } from './CourierCombobox'
 import { ManualDispatchMap } from './ManualDispatchMap'
@@ -13,7 +13,7 @@ import { automaticallyAssignPhase } from './manualDispatchAutomatic'
 import './ManualDispatchWorkspace.css'
 import { formatOneHourWindow } from '../../deliveryWindows'
 import { DispatchBriefingView } from './AdminBriefingPanel'
-import { deliveryLoadTargets, equalDeliveryLoadShares, validateDeliveryLoadShares } from './deliveryLoadShares'
+import { automaticDeliveryLoadShares, deliveryLoadTargets, equalDeliveryLoadShares, validateDeliveryLoadShares } from './deliveryLoadShares'
 
 function deliveryLoadInputs(couriers: ManualDispatchDraft['couriers']): Record<string, string> {
   const implicit = couriers.every((courier) => courier.deliveryLoadPercent == null)
@@ -30,6 +30,11 @@ function enteredDeliveryLoads(couriers: ManualDispatchDraft['couriers'], inputs:
 }
 
 const formatLoadPercent = (value: number) => new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 2 }).format(value)
+
+function savedLayout(draft: ManualDispatchDraft) {
+  return { step: draft.step, couriers: draft.couriers, collections: draft.collections, deliveries: draft.deliveries,
+    ...(draft.deliveryAutomationMode ? { deliveryAutomationMode: draft.deliveryAutomationMode } : {}) }
+}
 
 type PendingDeliveryLoadEdit = {
   version: number
@@ -89,6 +94,7 @@ export function ManualDispatchWorkspace({ accessToken, draft, onDraftChange, onF
   workingRef.current = working
   const phase = working.step === 'COLLECTION' ? 'COLLECTION' : 'DELIVERY'
   const editable = !busy && !automating && !conflict
+  const automaticLoads = working.deliveryAutomationMode === 'AUTOMATIC'
   const enteredCouriers = enteredDeliveryLoads(working.couriers, loadInputs)
   const loadError = validateDeliveryLoadShares(enteredCouriers)
   const invalidLoads = working.step === 'DELIVERY' && !!loadError
@@ -116,8 +122,7 @@ export function ManualDispatchWorkspace({ accessToken, draft, onDraftChange, onF
     // Flush the debounce when switching to another portal section.
     if (!dirtyRef.current || busyRef.current || invalidLoadRef.current) return
     const current = workingRef.current
-    void saveManualDraft(current.id, current.version, { step: current.step, couriers: current.couriers,
-      collections: current.collections, deliveries: current.deliveries }, accessToken).catch(() => {
+    void saveManualDraft(current.id, current.version, savedLayout(current), accessToken).catch(() => {
       // A failed flush never overwrites a newer server version; the saved draft remains available.
     })
   }, [accessToken])
@@ -133,7 +138,7 @@ export function ManualDispatchWorkspace({ accessToken, draft, onDraftChange, onF
   }
 
   function updateDeliveryLoads(nextInputs: Record<string, string>) {
-    if (!editable || busyRef.current || automaticAbort.current) return
+    if (automaticLoads || !editable || busyRef.current || automaticAbort.current) return
     setLoadInputs(nextInputs)
     const nextCouriers = enteredDeliveryLoads(workingRef.current.couriers, nextInputs)
     invalidLoadRef.current = !!validateDeliveryLoadShares(nextCouriers)
@@ -146,11 +151,23 @@ export function ManualDispatchWorkspace({ accessToken, draft, onDraftChange, onF
     }
   }
 
+  function configureLoads(mode: DeliveryAutomationMode, courierId?: string, workType?: CourierWorkType) {
+    if (!editable || busyRef.current || automaticAbort.current) return
+    const current = workingRef.current
+    let couriers = current.couriers.map((courier) => courier.courierId === courierId ? { ...courier, workType } : courier)
+    if (mode === 'AUTOMATIC') {
+      const shares = automaticDeliveryLoadShares(couriers, current.salariedDeliveryLoadPercent ?? 70, current.reliefDeliveryLoadPercent ?? 30)
+      couriers = couriers.map((courier) => ({ ...courier, deliveryLoadPercent: shares[courier.courierId] }))
+      setLoadInputs(deliveryLoadInputs(couriers))
+      invalidLoadRef.current = false
+      clearPendingDeliveryLoadEdits(current.id)
+    }
+    change({ ...current, deliveryAutomationMode: mode, couriers }, true)
+  }
+
   async function persist() {
     const current = workingRef.current
-    const saved = await saveManualDraft(current.id, current.version, {
-      step: current.step, couriers: current.couriers, collections: current.collections, deliveries: current.deliveries,
-    }, accessToken)
+    const saved = await saveManualDraft(current.id, current.version, savedLayout(current), accessToken)
     workingRef.current = saved
     clearPendingDeliveryLoadEdits(saved.id)
     dirtyRef.current = false
@@ -333,15 +350,33 @@ export function ManualDispatchWorkspace({ accessToken, draft, onDraftChange, onF
     </details>}
     {working.step === 'DELIVERY' && <section className="manual-load-shares" aria-labelledby={`${headingId}-loads`}>
       <header><div><h3 id={`${headingId}-loads`}>Charge des livraisons</h3>
-        <p className="admin-muted">Réglez la part souhaitée de chaque livreur pour la proposition automatique. Les tournées restent modifiables à la main.</p></div>
-        <button type="button" className="admin-button admin-button--ghost" disabled={!editable} onClick={() => {
+        <p className="admin-muted">Calculez les charges selon les types de livreurs ou choisissez les pourcentages. Les tournées restent modifiables à la main.</p></div>
+        {!automaticLoads && <button type="button" className="admin-button admin-button--ghost" disabled={!editable} onClick={() => {
           const equal = equalDeliveryLoadShares(working.couriers)
           updateDeliveryLoads(Object.fromEntries(working.couriers.map((courier) => [courier.courierId, String(equal[courier.courierId])])))
-        }}>Répartir également</button></header>
+        }}>Répartir également</button>}</header>
+      <div className="manual-load-shares__mode">
+        <div className="admin-segmented" role="group" aria-label="Mode de répartition">
+          <button type="button" className={automaticLoads ? 'is-active' : undefined} aria-pressed={automaticLoads} disabled={!editable}
+            onClick={() => configureLoads('AUTOMATIC')}><WandSparkles aria-hidden="true" />Automatique</button>
+          <button type="button" className={!automaticLoads ? 'is-active' : undefined} aria-pressed={!automaticLoads} disabled={!editable}
+            onClick={() => configureLoads('CUSTOM')}><SlidersHorizontal aria-hidden="true" />Semi-auto</button>
+        </div>
+        <p className="admin-muted">{automaticLoads
+          ? `Répartition générale : salariés ${formatLoadPercent(working.salariedDeliveryLoadPercent ?? 70)} % · secours ${formatLoadPercent(working.reliefDeliveryLoadPercent ?? 30)} %. Un seul groupe présent se partage 100 %.`
+          : 'Choisissez la charge de chaque livreur pour guider la proposition.'}</p>
+      </div>
       <fieldset disabled={!editable}>{working.couriers.map((courier) => <div key={courier.courierId}>
-        <label htmlFor={`${headingId}-load-${courier.courierId}`}>{courier.name}</label>
+        <div className="manual-load-share-courier"><label htmlFor={`${headingId}-load-${courier.courierId}`}>{courier.name}</label>
+          <div className="admin-segmented" role="group" aria-label={`Type de ${courier.name}`}>
+            {(['SALARIED', 'RELIEF'] as const).map((type) => <button key={type} type="button"
+              className={(courier.workType ?? 'SALARIED') === type ? 'is-active' : undefined}
+              aria-pressed={(courier.workType ?? 'SALARIED') === type}
+              onClick={() => configureLoads(automaticLoads ? 'AUTOMATIC' : 'CUSTOM', courier.courierId, type)}>{type === 'SALARIED' ? 'Salarié' : 'Secours'}</button>)}
+          </div></div>
         <span className="manual-load-share-input"><input id={`${headingId}-load-${courier.courierId}`} type="text" inputMode="decimal"
           aria-label={`Charge de ${courier.name}`} aria-invalid={!!loadError} aria-describedby={`${headingId}-load-status`}
+          readOnly={automaticLoads}
           value={loadInputs[courier.courierId] ?? ''} onChange={(event) => updateDeliveryLoads({ ...loadInputs, [courier.courierId]: event.target.value })} /><span aria-hidden="true">%</span></span>
         <small>{loadTargets ? `Environ ${loadTargets[courier.courierId]} colis` : 'Cible à ajuster'}</small>
       </div>)}</fieldset>

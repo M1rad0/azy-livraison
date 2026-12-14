@@ -65,6 +65,32 @@ describe('proposition automatique des livraisons par proximité', () => {
     vi.mocked(calculateRoutingMatrix).mockReset().mockImplementation(async (points) => matrix(points))
   })
 
+  it('calcule les charges du mode automatique depuis les types et la configuration, pas depuis les saisies', async () => {
+    const draft = draftAt(sameDestination(20), 3)
+    draft.deliveryAutomationMode = 'AUTOMATIC'
+    draft.salariedDeliveryLoadPercent = 80; draft.reliefDeliveryLoadPercent = 20
+    draft.couriers.forEach((courier, index) => {
+      courier.workType = index === 2 ? 'RELIEF' : 'SALARIED'
+      courier.deliveryLoadPercent = 1
+    })
+    const before = structuredClone(draft)
+    const next = await automaticallyAssignPhase(draft, 'DELIVERY', 'token')
+    expect(next.couriers.map((courier) => courier.deliveryLoadPercent)).toEqual([40, 40, 20])
+    expect(deliveryCounts(next)).toEqual([8, 8, 4])
+    expect(next.deliveryAutomationMode).toBe('AUTOMATIC')
+    expect(next.collections).toBe(draft.collections)
+    expect(draft).toEqual(before)
+  })
+
+  it('garde les pourcentages choisis en semi-auto indépendamment des types', async () => {
+    const draft = withLoadShares(draftAt(sameDestination(20), 3), [50, 30, 20])
+    draft.deliveryAutomationMode = 'CUSTOM'
+    draft.couriers.forEach((courier) => { courier.workType = 'SALARIED' })
+    const next = await automaticallyAssignPhase(draft, 'DELIVERY', 'token')
+    expect(deliveryCounts(next)).toEqual([10, 6, 4])
+    expect(next.couriers).toBe(draft.couriers)
+  })
+
   it('garde la même partition malgré le siège, les départs et les collecteurs différents', async () => {
     const draft = draftAt([{ latitude: .1, longitude: 0 }, { latitude: .101, longitude: 0 },
       { latitude: -.1, longitude: 0 }, { latitude: -.101, longitude: 0 }])

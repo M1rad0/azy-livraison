@@ -20,12 +20,14 @@ import {
   getDispatchPlan,
   type AdminQueue,
   type Courier,
+  type CourierWorkType,
   type DispatchPackageOutcome,
   type DispatchPlan,
   type DispatchPlanSummary,
   type OperationalSettings,
 } from '../../api/admin'
-import { createManualDraft, editManualPlan, getActiveManualDraft, type ManualDispatchDraft } from '../../api/manualDispatch'
+import { createManualDraft, editManualPlan, getActiveManualDraft, type DeliveryAutomationMode, type ManualDispatchDraft } from '../../api/manualDispatch'
+import { automaticDeliveryLoadShares } from './deliveryLoadShares'
 import type { Location } from '../../api/csvImports'
 import type { CourierRoute, RouteStop } from '../../api/optimization'
 import { formatOneHourWindow } from '../../deliveryWindows'
@@ -282,6 +284,8 @@ export function AdminDispatchPanel({
   const pendingPackages = useMemo(() => currentQueue?.requests.flatMap((request) => request.packages)
     .filter((deliveryPackage) => deliveryPackage.status === 'PENDING' && !deliveryPackage.finalOutcome) ?? [], [currentQueue])
   const [courierIds, setCourierIds] = useState<Set<string>>(new Set())
+  const [courierWorkTypes, setCourierWorkTypes] = useState<Record<string, CourierWorkType>>({})
+  const [deliveryAutomationMode, setDeliveryAutomationMode] = useState<DeliveryAutomationMode>('AUTOMATIC')
   const [overrideHub, setOverrideHub] = useState(false)
   const [hub, setHub] = useState<Location>({})
   const [creating, setCreating] = useState(false)
@@ -292,6 +296,10 @@ export function AdminDispatchPanel({
   const [loadingDraft, setLoadingDraft] = useState(true)
   const [workspaceOpen, setWorkspaceOpen] = useState(true)
   const historyLoadId = useRef(0)
+  const selectedWorkType = (courier: Courier) => courierWorkTypes[courier.id] ?? courier.workType ?? 'SALARIED'
+  const selectedShares = automaticDeliveryLoadShares(activeCouriers.filter((courier) => courierIds.has(courier.id))
+    .map((courier) => ({ courierId: courier.id, workType: selectedWorkType(courier) })),
+  settings?.salariedDeliveryLoadPercent ?? 70, settings?.reliefDeliveryLoadPercent ?? 30)
 
   useEffect(() => {
     setCourierIds((current) => new Set([...current].filter((id) => activeCouriers.some((courier) => courier.id === id))))
@@ -305,6 +313,8 @@ export function AdminDispatchPanel({
     setDraft(undefined)
     setWorkspaceOpen(true)
     setLoadingDraft(true)
+    setCourierWorkTypes({})
+    setDeliveryAutomationMode('AUTOMATIC')
     const controller = new AbortController()
     getActiveManualDraft(date, accessToken, controller.signal).then((active) => {
       if (!controller.signal.aborted) setDraft(active)
@@ -343,6 +353,9 @@ export function AdminDispatchPanel({
       const nextDraft = await createManualDraft({
         serviceDate: date,
         courierIds: [...courierIds],
+        courierWorkTypes: Object.fromEntries(activeCouriers.filter((courier) => courierIds.has(courier.id))
+          .map((courier) => [courier.id, selectedWorkType(courier)])),
+        deliveryAutomationMode,
         ...(chosenHub ? { hubOverride: chosenHub } : {}),
       }, idempotencyKey(), accessToken)
       setDraft(nextDraft)
@@ -409,11 +422,23 @@ export function AdminDispatchPanel({
 
           <section className="admin-builder-step">
             <header><span>2</span><div><strong>Livreurs en service</strong><small>Seuls les profils actifs sont proposés</small></div></header>
+            <div className="admin-segmented" role="group" aria-label="Mode de répartition">
+              <button type="button" className={deliveryAutomationMode === 'AUTOMATIC' ? 'is-active' : undefined}
+                aria-pressed={deliveryAutomationMode === 'AUTOMATIC'} disabled={creating} onClick={() => setDeliveryAutomationMode('AUTOMATIC')}><Sparkles aria-hidden="true" />Automatique</button>
+              <button type="button" className={deliveryAutomationMode === 'CUSTOM' ? 'is-active' : undefined}
+                aria-pressed={deliveryAutomationMode === 'CUSTOM'} disabled={creating} onClick={() => setDeliveryAutomationMode('CUSTOM')}>Semi-auto</button>
+            </div>
+            <p className="admin-muted admin-dispatch-load-hint">{deliveryAutomationMode === 'AUTOMATIC'
+              ? `Salariés ${settings?.salariedDeliveryLoadPercent ?? 70} % · secours ${settings?.reliefDeliveryLoadPercent ?? 30} %. Un seul groupe présent se partage 100 %.`
+              : 'Vous choisirez les pourcentages dans l’étape Livraisons.'} Le type peut être changé pour cette journée sans modifier les fiches.</p>
             <div className="admin-courier-selection">
               {activeCouriers.map((courier) => (
-                <label className={courierIds.has(courier.id) ? 'is-selected' : undefined} key={courier.id}>
+                <div className={`admin-courier-selection__item${courierIds.has(courier.id) ? ' is-selected' : ''}`} key={courier.id}>
+                <label>
                   <input
                     type="checkbox"
+                    aria-label={`Sélectionner ${courier.name}`}
+                    disabled={creating}
                     checked={courierIds.has(courier.id)}
                     onChange={(event) => setCourierIds((current) => {
                       const next = new Set(current)
@@ -425,6 +450,16 @@ export function AdminDispatchPanel({
                   <span><Bike aria-hidden="true" /></span>
                   <div><strong>{courier.name}</strong><small>{vehicleLabel(courier.vehicleType)} · {courier.effectiveMaxWeightKg} kg · départ {courier.defaultDepartureTime.slice(0, 5)}</small></div>
                 </label>
+                <div className="admin-courier-selection__role">
+                  <div className="admin-segmented" role="group" aria-label={`Type de ${courier.name}`}>
+                    {(['SALARIED', 'RELIEF'] as const).map((type) => <button key={type} type="button"
+                      disabled={creating || !courierIds.has(courier.id)} aria-pressed={selectedWorkType(courier) === type}
+                      className={selectedWorkType(courier) === type ? 'is-active' : undefined}
+                      onClick={() => setCourierWorkTypes((current) => ({ ...current, [courier.id]: type }))}>{type === 'SALARIED' ? 'Salarié' : 'Secours'}</button>)}
+                  </div>
+                  {deliveryAutomationMode === 'AUTOMATIC' && courierIds.has(courier.id) && <small>{new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 2 }).format(selectedShares[courier.id])} %</small>}
+                </div>
+                </div>
               ))}
               {activeCouriers.length === 0 && <p className="admin-muted">Aucun livreur actif. Créez ou réactivez un profil dans l’onglet Livreurs.</p>}
             </div>

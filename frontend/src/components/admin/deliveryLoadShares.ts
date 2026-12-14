@@ -17,6 +17,32 @@ export function equalDeliveryLoadShares(couriers: ReadonlyArray<LoadCourier>): R
   return Object.fromEntries(couriers.map((courier, index) => [courier.courierId, (share + (index < remainder ? 1 : 0)) / 100]))
 }
 
+/** Group budgets are apportioned in exact hundredths. A lone group gets 100%.
+ * Stable identifiers, not display order, receive any rounding remainder. */
+export function automaticDeliveryLoadShares(
+  couriers: ReadonlyArray<Pick<ManualDraftCourier, 'courierId' | 'workType'>>,
+  salariedPercent = 70,
+  reliefPercent = 30,
+): Record<string, number> {
+  if (new Set(couriers.map((courier) => courier.courierId)).size !== couriers.length) throw new Error('Un livreur apparaît plusieurs fois.')
+  const salaried = basisPoints(salariedPercent), relief = basisPoints(reliefPercent)
+  if (salaried === undefined || relief === undefined || salariedPercent < 1 || reliefPercent < 1
+    || salariedPercent > 99 || reliefPercent > 99 || salaried + relief !== TOTAL_BASIS_POINTS) {
+    throw new Error('Les parts salariés et secours doivent être comprises entre 1 et 99 % et totaliser 100 %.')
+  }
+  const groups = ['SALARIED', 'RELIEF'].map((workType) => couriers
+    .filter((courier) => (courier.workType ?? 'SALARIED') === workType)
+    .sort((a, b) => a.courierId.localeCompare(b.courierId)))
+  if (groups.flat().length !== couriers.length) throw new Error('Le type d’un livreur est invalide.')
+  return Object.fromEntries(groups.flatMap((group, index) => {
+    if (!group.length) return []
+    const budget = groups.some((other) => !other.length) ? TOTAL_BASIS_POINTS : [salaried, relief][index]
+    if (group.length > budget) throw new Error('Trop de livreurs pour attribuer une charge positive à chacun.')
+    const base = Math.floor(budget / group.length), remainder = budget % group.length
+    return group.map((courier, position) => [courier.courierId, (base + (position < remainder ? 1 : 0)) / 100])
+  }))
+}
+
 /** Missing historical values mean equal shares; mixed missing/configured values are not valid. */
 export function validateDeliveryLoadShares(couriers: ReadonlyArray<LoadCourier>): string | undefined {
   if (new Set(couriers.map((courier) => courier.courierId)).size !== couriers.length) return 'Un livreur apparaît plusieurs fois.'
