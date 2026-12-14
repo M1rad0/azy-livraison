@@ -12,6 +12,7 @@ import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
 
 import com.azylivraison.planning.domain.VehicleType;
+import com.azylivraison.administration.domain.CourierWorkType;
 
 public record CourierCreateRequest(
         UUID accountId,
@@ -43,7 +44,8 @@ public record CourierCreateRequest(
         LocalTime defaultDepartureTime,
         @NotNull(message = "Le point de départ habituel est obligatoire.")
         @Valid
-        ConfirmedLocationRequest departureLocation) {
+        ConfirmedLocationRequest departureLocation,
+        CourierWorkType workType) {
 
     @AssertTrue(message = "Renseignez une fraction complète et inférieure ou égale à 1.")
     public boolean isCommissionFractionValid() {

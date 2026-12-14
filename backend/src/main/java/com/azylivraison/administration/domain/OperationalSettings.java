@@ -22,5 +22,22 @@ public record OperationalSettings(
         boolean defaultExpressReturnToPickup,
         long version,
         Instant createdAt,
-        Instant updatedAt) {
+        Instant updatedAt,
+        BigDecimal salariedDeliveryLoadPercent,
+        BigDecimal reliefDeliveryLoadPercent) {
+
+    public OperationalSettings(
+            int dailyPackageLimit, ConfirmedLocation defaultHub, BigDecimal defaultPackageWeightKg,
+            int pickupServiceMinutes, int hubServiceMinutes, int deliveryServiceMinutes,
+            int earlyToleranceMinutes, int lateToleranceMinutes, int optimizationTimeLimitSeconds,
+            RoutingPreset routingPreset, int defaultCourierCommissionNumerator,
+            int defaultCourierCommissionDenominator, long defaultFuelPricePerLiterAriary,
+            boolean defaultExpressReturnToPickup, long version, Instant createdAt, Instant updatedAt) {
+        this(dailyPackageLimit, defaultHub, defaultPackageWeightKg,
+                pickupServiceMinutes, hubServiceMinutes, deliveryServiceMinutes,
+                earlyToleranceMinutes, lateToleranceMinutes, optimizationTimeLimitSeconds,
+                routingPreset, defaultCourierCommissionNumerator, defaultCourierCommissionDenominator,
+                defaultFuelPricePerLiterAriary, defaultExpressReturnToPickup, version, createdAt, updatedAt,
+                BigDecimal.valueOf(70), BigDecimal.valueOf(30));
+    }
 }

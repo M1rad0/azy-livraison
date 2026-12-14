@@ -56,7 +56,13 @@ public class OperationalSettingsController {
                         : request.defaultExpressReturnToPickup(),
                 request.version() == null ? 0 : request.version(),
                 Instant.EPOCH,
-                Instant.EPOCH);
+                Instant.EPOCH,
+                request.salariedDeliveryLoadPercent() == null
+                        ? current.salariedDeliveryLoadPercent()
+                        : request.salariedDeliveryLoadPercent(),
+                request.reliefDeliveryLoadPercent() == null
+                        ? current.reliefDeliveryLoadPercent()
+                        : request.reliefDeliveryLoadPercent());
         return OperationalSettingsResponse.from(service.update(requested, request.version()));
     }
 }

@@ -34,6 +34,7 @@ public class OperationalSettingsRepository {
                        default_courier_commission_denominator,
                        default_fuel_price_per_liter_ariary,
                        default_express_return_to_pickup,
+                       salaried_delivery_load_percent, relief_delivery_load_percent,
                        version, created_at, updated_at
                 FROM operational_settings
                 WHERE id = 1
@@ -62,6 +63,8 @@ public class OperationalSettingsRepository {
                     default_courier_commission_denominator = ?,
                     default_fuel_price_per_liter_ariary = ?,
                     default_express_return_to_pickup = ?,
+                    salaried_delivery_load_percent = ?,
+                    relief_delivery_load_percent = ?,
                     version = version + 1,
                     updated_at = CURRENT_TIMESTAMP
                 WHERE id = 1 AND version = ?
@@ -83,6 +86,8 @@ public class OperationalSettingsRepository {
                 settings.defaultCourierCommissionDenominator(),
                 settings.defaultFuelPricePerLiterAriary(),
                 settings.defaultExpressReturnToPickup(),
+                settings.salariedDeliveryLoadPercent(),
+                settings.reliefDeliveryLoadPercent(),
                 expectedVersion) == 1;
     }
 
@@ -114,7 +119,9 @@ public class OperationalSettingsRepository {
                 resultSet.getBoolean("default_express_return_to_pickup"),
                 resultSet.getLong("version"),
                 resultSet.getTimestamp("created_at").toInstant(),
-                resultSet.getTimestamp("updated_at").toInstant());
+                resultSet.getTimestamp("updated_at").toInstant(),
+                resultSet.getBigDecimal("salaried_delivery_load_percent"),
+                resultSet.getBigDecimal("relief_delivery_load_percent"));
     }
 
     private Double nullableDouble(ResultSet resultSet, String column) throws SQLException {

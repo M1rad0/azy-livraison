@@ -4,6 +4,9 @@ import java.math.BigDecimal;
 
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.AssertTrue;
+import jakarta.validation.constraints.DecimalMax;
+import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
@@ -49,7 +52,35 @@ public record OperationalSettingsUpdateRequest(
         Long defaultFuelPricePerLiterAriary,
         Boolean defaultExpressReturnToPickup,
         @PositiveOrZero(message = "La version ne peut pas être négative.")
-        Long version) {
+        Long version,
+        @DecimalMin(value = "1", message = "La part des salariés doit être comprise entre 1 et 99 %.")
+        @DecimalMax(value = "99", message = "La part des salariés doit être comprise entre 1 et 99 %.")
+        @Digits(integer = 2, fraction = 2, message = "La part des salariés accepte au maximum deux décimales.")
+        BigDecimal salariedDeliveryLoadPercent,
+        @DecimalMin(value = "1", message = "La part des secours doit être comprise entre 1 et 99 %.")
+        @DecimalMax(value = "99", message = "La part des secours doit être comprise entre 1 et 99 %.")
+        @Digits(integer = 2, fraction = 2, message = "La part des secours accepte au maximum deux décimales.")
+        BigDecimal reliefDeliveryLoadPercent) {
+
+    public OperationalSettingsUpdateRequest(
+            Integer dailyPackageLimit, ConfirmedLocationRequest defaultHub, BigDecimal defaultPackageWeightKg,
+            Integer pickupServiceMinutes, Integer hubServiceMinutes, Integer deliveryServiceMinutes,
+            Integer earlyToleranceMinutes, Integer lateToleranceMinutes, Integer optimizationTimeLimitSeconds,
+            RoutingPreset routingPreset, Integer defaultCourierCommissionNumerator,
+            Integer defaultCourierCommissionDenominator, Long defaultFuelPricePerLiterAriary,
+            Boolean defaultExpressReturnToPickup, Long version) {
+        this(dailyPackageLimit, defaultHub, defaultPackageWeightKg,
+                pickupServiceMinutes, hubServiceMinutes, deliveryServiceMinutes,
+                earlyToleranceMinutes, lateToleranceMinutes, optimizationTimeLimitSeconds,
+                routingPreset, defaultCourierCommissionNumerator, defaultCourierCommissionDenominator,
+                defaultFuelPricePerLiterAriary, defaultExpressReturnToPickup, version, null, null);
+    }
+
+    @AssertTrue(message = "Les parts des salariés et des secours doivent totaliser 100 %.")
+    public boolean isDeliveryLoadTotalValid() {
+        return salariedDeliveryLoadPercent == null || reliefDeliveryLoadPercent == null
+                || salariedDeliveryLoadPercent.add(reliefDeliveryLoadPercent).compareTo(BigDecimal.valueOf(100)) == 0;
+    }
 
     @AssertTrue(message = "La fraction livreur doit être inférieure ou égale à 1.")
     public boolean isCourierCommissionFractionValid() {

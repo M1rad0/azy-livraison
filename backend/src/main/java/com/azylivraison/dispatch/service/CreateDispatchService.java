@@ -468,7 +468,7 @@ public class CreateDispatchService {
                     speed,
                     serviceDate.atTime(profile.defaultDepartureTime()).atZone(ANTANANARIVO).toOffsetDateTime(),
                     location(departure));
-            selected.add(new SelectedCourierSnapshot(profile.id(), profile.contact(), courier));
+            selected.add(new SelectedCourierSnapshot(profile.id(), profile.contact(), courier, profile.workType()));
         }
         return List.copyOf(selected);
     }

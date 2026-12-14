@@ -63,7 +63,8 @@ public class CourierProfileService {
                 command.departureLocation(),
                 0,
                 Instant.EPOCH,
-                Instant.EPOCH);
+                Instant.EPOCH,
+                command.workType());
         repository.create(courier);
         return findById(courier.id());
     }
@@ -94,7 +95,8 @@ public class CourierProfileService {
                 command.departureLocation(),
                 current.version(),
                 current.createdAt(),
-                current.updatedAt());
+                current.updatedAt(),
+                command.workType() == null ? current.workType() : command.workType());
 
         if (!repository.update(toSave, expectedVersion)) {
             throw versionConflict();
