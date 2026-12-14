@@ -4,6 +4,7 @@ import { deliveryAxes, validPosition } from './manualDispatchGeography'
 import { assignmentIds, packageCollector } from './manualDispatchLayout'
 import { deliveryLoadTargets, equalDeliveryLoadShares } from './deliveryLoadShares'
 import { axisPartitionCandidates } from './automaticAxisCandidates'
+import { relieveCourierRoutes } from './automaticCourierRelief'
 
 type Task = { id: string; node: number; window?: { start: number; end: number } }
 const EPSILON = .01
@@ -66,6 +67,12 @@ export async function proposeDeliveryRoutes(draft: ManualDispatchDraft, token: s
     || custodyCounts[b] - custodyCounts[a] || a - b).slice(0, count)
   const eligible = couriers.filter((_, index) => available.includes(index))
   const idealLoads = eligible.map((courier) => packages.length * (courier.deliveryLoadPercent ?? defaults[courier.courierId]) / 100)
+  const percentages = eligible.map((courier) => courier.deliveryLoadPercent ?? defaults[courier.courierId])
+  const largestShare = Math.max(...percentages)
+  // Equal shares, including the rounding cent of default thirds, imply no
+  // salaried/backup distinction. These are preferences, not employment roles.
+  const reliefActive = largestShare - Math.min(...percentages) > .010000001
+  const roadWeights = percentages.map((share) => reliefActive ? share / largestShare : 1)
   const data = points.length === 1 || count === tasks.length ? undefined : await calculateRoutingMatrix(points, token, signal)
   signal?.throwIfAborted()
   const distance = (a: Task, b: Task) => a.node === b.node ? 0 : data?.distancesMeters[a.node]?.[b.node] ?? Infinity
@@ -101,11 +108,13 @@ export async function proposeDeliveryRoutes(draft: ManualDispatchDraft, token: s
   const loadError = (size: number, ideal: number) => (size - ideal) ** 2 / Math.max(1, ideal)
   function matchCouriers(routes: Task[][]) {
     const retained = routes.map((route) => eligible.map((courier) => route.filter((task) => collectors.get(task.id) === courier.courierId).length))
+    const costs = reliefActive ? routes.map(routeDistance) : routes.map(() => 0)
     const routeOrder = routes.map((route, index) => ({ index, size: route.length })).sort((a, b) => b.size - a.size || a.index - b.index)
     const courierOrder = eligible.map((_, index) => index).sort((a, b) => idealLoads[b] - idealLoads[a] || a - b)
     const assigned: number[] = []
     routeOrder.forEach((route, index) => { assigned[route.index] = courierOrder[index] })
-    // Match route sizes first, then avoid exchanges among equivalent choices.
+    // Match route sizes first. At equivalent counts, give shorter routes to
+    // higher shares, then avoid exchanges among otherwise equivalent choices.
     // Continuous ideals keep 50/50 interchangeable when the parcel count is odd.
     for (let round = 0; round < routes.length; round++) {
       let changed = false
@@ -113,8 +122,11 @@ export async function proposeDeliveryRoutes(draft: ManualDispatchDraft, token: s
         const a = assigned[r], b = assigned[other]
         const previous = loadError(routes[r].length, idealLoads[a]) + loadError(routes[other].length, idealLoads[b])
         const next = loadError(routes[r].length, idealLoads[b]) + loadError(routes[other].length, idealLoads[a])
+        const roadSaving = costs[r] * roadWeights[a] + costs[other] * roadWeights[b]
+          - costs[r] * roadWeights[b] - costs[other] * roadWeights[a]
         if (next < previous - LOAD_EPSILON || (Math.abs(next - previous) <= LOAD_EPSILON
-          && retained[r][b] + retained[other][a] > retained[r][a] + retained[other][b])) {
+          && (roadSaving > EPSILON || (Math.abs(roadSaving) <= EPSILON
+            && retained[r][b] + retained[other][a] > retained[r][a] + retained[other][b])))) {
           assigned[r] = b; assigned[other] = a; changed = true
         }
       }
@@ -125,6 +137,12 @@ export async function proposeDeliveryRoutes(draft: ManualDispatchDraft, token: s
   const imbalance = (routes: Task[][]) => {
     const assigned = matchCouriers(routes)
     return routes.reduce((sum, route, r) => sum + loadError(route.length, idealLoads[assigned[r]]), 0)
+  }
+  // Lower weighted kilometres means more road work removed from the large
+  // shares. A long backup route alone is never rewarded, nor counted as cash.
+  const priorityDistance = (routes: Task[][]) => {
+    const assigned = matchCouriers(routes)
+    return routes.reduce((sum, route, r) => sum + routeDistance(route) * roadWeights[assigned[r]], 0)
   }
   function seeds(useAxes: boolean) {
     const selected: Task[] = []
@@ -169,7 +187,7 @@ export async function proposeDeliveryRoutes(draft: ManualDispatchDraft, token: s
     return routes
   }
   /** Relocations cannot empty a route: all available couriers (up to n) are used. */
-  function improve(input: Task[][], timeLimits?: { distance: number; load: number }) {
+  function improve(input: Task[][], timeLimits?: { distance: number; load: number; priority: number }) {
     const routes = input.map((route) => [...route])
     const timed = timeLimits !== undefined
     for (let round = 0; round < (timed ? 8 : 20); round++) {
@@ -177,6 +195,7 @@ export async function proposeDeliveryRoutes(draft: ManualDispatchDraft, token: s
       const total = costs.reduce((a, b) => a + b, 0)
       const assigned = matchCouriers(routes), desired = assigned.map((courier) => idealLoads[courier])
       const currentLoad = routes.reduce((sum, route, r) => sum + loadError(route.length, desired[r]), 0)
+      const currentPriority = costs.reduce((sum, cost, r) => sum + cost * roadWeights[assigned[r]], 0)
       let best: { from: number; index: number; to: number; position: number; saving: number; scoreSaving: number; timeSaving: number } | undefined
       for (let from = 0; from < routes.length; from++) {
         if (routes[from].length < 2) continue
@@ -197,9 +216,10 @@ export async function proposeDeliveryRoutes(draft: ManualDispatchDraft, token: s
               const scoreSaving = saving + loadUnit * loadSaving
               const nextLoad = from === to ? currentLoad : currentLoad - loadError(routes[from].length, desired[from]) - loadError(routes[to].length, desired[to])
                 + loadError(routes[from].length - 1, desired[from]) + loadError(routes[to].length + 1, desired[to])
+              const nextPriority = currentPriority + (removedCost - costs[from]) * roadWeights[assigned[from]] + delta * roadWeights[assigned[to]]
               if (!Number.isFinite(delta) || (!timed && scoreSaving <= EPSILON)
                 || (timeLimits && (total - saving > timeLimits.distance + EPSILON
-                  || nextLoad > timeLimits.load + LOAD_EPSILON))) continue
+                  || nextLoad > timeLimits.load + LOAD_EPSILON || nextPriority > timeLimits.priority + EPSILON))) continue
               let timeSaving = 0
               if (timed) {
                 evaluations += target.length + 1
@@ -288,7 +308,9 @@ export async function proposeDeliveryRoutes(draft: ManualDispatchDraft, token: s
   const loadLimit = minimum * (1 + BALANCING_DETOUR)
   const byLoad = (a: Task[][], b: Task[][]) => {
     const difference = imbalance(a) - imbalance(b)
-    return Math.abs(difference) > LOAD_EPSILON ? difference : totalDistance(a) - totalDistance(b) || totalTime(a) - totalTime(b) || balance(a) - balance(b)
+    if (Math.abs(difference) > LOAD_EPSILON) return difference
+    const roadDifference = reliefActive ? priorityDistance(a) - priorityDistance(b) : 0
+    return Math.abs(roadDifference) > EPSILON ? roadDifference : totalDistance(a) - totalDistance(b) || totalTime(a) - totalTime(b) || balance(a) - balance(b)
   }
   const feasible = candidates.filter((candidate) => totalDistance(candidate) <= loadLimit + EPSILON).sort(byLoad)
   // Reuse one bounded search budget, not a fresh road allowance per move/seed.
@@ -299,15 +321,28 @@ export async function proposeDeliveryRoutes(draft: ManualDispatchDraft, token: s
     if (evaluations >= SEARCH_BUDGET) break
   }
   balanced.sort(byLoad)
+  if (reliefActive) {
+    const achievedLoad = imbalance(balanced[0])
+    const finalists = balanced.filter((candidate) => imbalance(candidate) <= achievedLoad + LOAD_EPSILON).slice(0, 4)
+    for (const candidate of finalists) {
+      const assigned = matchCouriers(candidate)
+      // Same-sized exchanges replace the backup's parcels, never inflate its
+      // parcel count to buy relief. The original total-road cap stays frozen.
+      balanced.push(relieveCourierRoutes(candidate, assigned.map((courier) => roadWeights[courier]), distance, loadLimit))
+    }
+    balanced.sort(byLoad)
+  }
   const preferred = balanced[0], preferredLoad = imbalance(preferred), preferredDistance = totalDistance(preferred)
+  const preferredPriority = reliefActive ? priorityDistance(preferred) : Infinity
   // Time preferences may use a small part of the same fixed envelope; neither
   // the 20% road limit nor the achieved load balance can drift cumulatively.
   const limit = Math.min(loadLimit, preferredDistance + Math.min(250, preferredDistance * .03))
   if (tasks.some((task) => task.window)) {
     evaluations = 0
-    balanced.push(improve(preferred, { distance: limit, load: preferredLoad }))
+    balanced.push(improve(preferred, { distance: limit, load: preferredLoad, priority: preferredPriority }))
   }
-  const best = balanced.filter((candidate) => totalDistance(candidate) <= limit + EPSILON && imbalance(candidate) <= preferredLoad + LOAD_EPSILON)
+  const best = balanced.filter((candidate) => totalDistance(candidate) <= limit + EPSILON && imbalance(candidate) <= preferredLoad + LOAD_EPSILON
+    && (!reliefActive || priorityDistance(candidate) <= preferredPriority + EPSILON))
     .sort((a, b) => totalTime(a) - totalTime(b) || totalDistance(a) - totalDistance(b) || balance(a) - balance(b))[0]
   const assigned = matchCouriers(best)
   signal?.throwIfAborted()
