@@ -120,7 +120,7 @@ export interface UpdateClientProfileInput {
 
 export type DeliveryRequestStatus = 'PENDING' | 'PARTIALLY_DISPATCHED' | 'DISPATCHED' | 'CANCELLED'
 export type DeliveryPackageStatus = 'PENDING' | 'DISPATCHED' | 'UNASSIGNED'
-export type DeliveryPackageOutcome = 'DELIVERED' | 'CANCELLED' | 'POSTPONED' | 'RETURN_TO_SENDER'
+export type DeliveryPackageOutcome = 'DELIVERED' | 'CANCELLED' | 'POSTPONED' | 'RETURN_TO_SENDER' | 'OMITTED'
 export type PackageWeightSource = 'PROVIDED' | 'DEFAULT_SETTING'
 export type DeliveryRequestKind = 'NORMAL' | 'EXPRESS'
 export type ExpressDeliveryStatus = 'PENDING' | 'CONFIRMED' | 'COMPLETED'

@@ -124,6 +124,9 @@ Après le dispatch, l'administrateur attribue à chaque colis une issue finale :
 - `CANCELLED` : annulation déclarée dans le compte rendu, sans frais ni encaissement ; l'état reste corrigeable avec **Modifier** tant que le client et la journée ne sont pas clôturés. L'annulation avant traitement reste distincte et ne réapparaît pas dans le compte rendu ;
 - `POSTPONED` : reporté, sans frais sur la journée d'origine ; après clôture du compte client ou de la journée, il reste dans l'onglet **Reportés** jusqu'à sa reprogrammation manuelle à une date choisie, avec un nouveau retrait ;
 - `RETURN_TO_SENDER` : livraison non aboutie à retourner à l'expéditeur, avec frais de livraison et suivi séparé du retour physique.
+- `OMITTED` (**Omis du rapport**) : mêmes effets financiers qu'une annulation, sans frais ni encaissement, mais exclu des lignes, compteurs et regroupements des rapports HTML, PDF, Excel et photo. `CANCELLED` reste visible dans les rapports. Le colis omis reste dans l'historique et le compte rendu, avec un compteur et un filtre dédiés ; son état est corrigeable avant clôture selon les mêmes règles que les autres états finaux.
+
+Le choix **Omis du rapport** est disponible en dernier dans **Compte rendu → Renseigner / Modifier → État final du colis**, pour les livraisons normales comme expresses. Il ne supprime aucune donnée et ne réécrit pas les annulations existantes. Une journée ou un client dont tous les colis sont omis peut être clôturé : son rapport individuel est vide, avec des totaux à zéro. Une correction d'un ancien encaissement vers cet état régularise la caisse par contre-écriture, sans créer de rémunération ni de remboursement de carburant. La migration additive **V34** autorise ce nouvel état sans modifier les migrations déjà appliquées.
 
 Le compte rendu affiche aussi le créneau demandé (début/fin, Matin ou Soir), distinct d'un éventuel horaire de passage prévu.
 
@@ -148,10 +151,10 @@ Le formulaire partagé entre le client et l'administration propose un import CSV
 | Demande | `PENDING`, `PARTIALLY_DISPATCHED`, `DISPATCHED`, `CANCELLED` |
 | Colis | `PENDING`, `DISPATCHED`, `UNASSIGNED` |
 | Dispatch | `GENERATING`, `READY`, `READY_WITH_WARNINGS`, `FAILED` |
-| Issue métier du colis | `DELIVERED`, `CANCELLED`, `POSTPONED`, `RETURN_TO_SENDER` |
+| Issue métier du colis | `DELIVERED`, `CANCELLED`, `POSTPONED`, `RETURN_TO_SENDER`, `OMITTED` |
 | Journée | `OPEN`, `DISPATCHING`, `DISPATCHED`, `CLOSED` |
 
-Les statuts de colis et de demande sont des statuts techniques historiques ; l'issue métier finale fait foi dans l'interface et les rapports. `CANCELLED` est exposé comme statut dérivé lorsqu'une demande ne contient plus que des colis annulés. Un colis non affecté par l'optimiseur reste inclus dans le plan du jour avec sa raison et doit recevoir une issue finale, généralement un report explicite. Le statut de la demande est recalculé à partir de l'ensemble de ses colis.
+Les statuts de colis et de demande sont des statuts techniques historiques ; l'issue métier finale fait foi dans l'interface et les rapports. `CANCELLED` est exposé comme statut dérivé lorsqu'une demande ne contient plus que des colis annulés ou omis du rapport. Un colis non affecté par l'optimiseur reste inclus dans le plan du jour avec sa raison et doit recevoir une issue finale, généralement un report explicite. Le statut de la demande est recalculé à partir de l'ensemble de ses colis.
 
 ### Limite de routage actuelle
 

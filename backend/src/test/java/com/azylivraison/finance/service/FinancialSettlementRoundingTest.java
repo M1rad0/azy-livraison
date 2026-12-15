@@ -57,6 +57,18 @@ class FinancialSettlementRoundingTest {
     }
 
     @Test
+    void omittedPackagesAreNotEligibleForCourierCommissionLikeCancellations() {
+        for (DeliveryPackageOutcome outcome : List.of(
+                DeliveryPackageOutcome.CANCELLED, DeliveryPackageOutcome.OMITTED)) {
+            CompensationSourceLine source = new CompensationSourceLine(
+                    UUID.randomUUID(), null, null, null, outcome, null,
+                    8_000, 1, 3, "Rakoto", "Analakely");
+
+            assertThat(source.eligible()).as("Commission eligibility for %s", outcome).isFalse();
+        }
+    }
+
+    @Test
     void refusesToFinalizeCompensationWhileAReturnIsStillPending() {
         LocalDate serviceDate = LocalDate.of(2026, 8, 24);
         UUID packageId = UUID.randomUUID();

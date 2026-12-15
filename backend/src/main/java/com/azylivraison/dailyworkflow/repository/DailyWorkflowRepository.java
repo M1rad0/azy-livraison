@@ -140,7 +140,7 @@ public class DailyWorkflowRepository {
                           AND historical_plan.status IN ('READY', 'READY_WITH_WARNINGS')
                           AND historical_plan.lifecycle_status = 'ACTIVE'
                     )
-                   OR (dr.requested_date = ? AND p.final_outcome = 'CANCELLED')
+                   OR (dr.requested_date = ? AND p.final_outcome IN ('CANCELLED', 'OMITTED'))
                    OR (dr.requested_date = ? AND dr.request_kind = 'EXPRESS'
                        AND dr.express_status IN ('CONFIRMED', 'COMPLETED')))
                 ORDER BY dr.owner_account_id, p.priority_at, dr.created_at,
@@ -347,7 +347,7 @@ public class DailyWorkflowRepository {
                 WHERE dr.requested_date = ?
                   AND dr.request_kind = 'NORMAL'
                   AND p.cancelled_before_processing_at IS NULL
-                  AND (p.final_outcome IS NULL OR p.final_outcome <> 'CANCELLED')
+                  AND (p.final_outcome IS NULL OR p.final_outcome NOT IN ('CANCELLED', 'OMITTED'))
                 """, Integer.class, Date.valueOf(date));
         return count == null ? 0 : count;
     }
@@ -501,7 +501,7 @@ public class DailyWorkflowRepository {
                 WHERE request.requested_date = ?
                   AND request.request_kind = 'NORMAL'
                   AND package.cancelled_before_processing_at IS NULL
-                  AND (package.final_outcome IS NULL OR package.final_outcome <> 'CANCELLED')
+                  AND (package.final_outcome IS NULL OR package.final_outcome NOT IN ('CANCELLED', 'OMITTED'))
                   AND (package.status <> 'DISPATCHED' OR package.dispatch_plan_id IS NULL)
                 """, Integer.class, Date.valueOf(serviceDate));
         return count == null ? 0 : count;
@@ -704,7 +704,7 @@ public class DailyWorkflowRepository {
                                  AND plan.status IN ('READY', 'READY_WITH_WARNINGS')
                                  AND plan.lifecycle_status = 'ACTIVE'
                            )
-                           OR (request.requested_date = ? AND package.final_outcome = 'CANCELLED')
+                           OR (request.requested_date = ? AND package.final_outcome IN ('CANCELLED', 'OMITTED'))
                            OR (request.requested_date = ? AND request.request_kind = 'EXPRESS'
                                AND request.express_status IN ('CONFIRMED', 'COMPLETED')))
                       AND package.cancelled_before_processing_at IS NULL

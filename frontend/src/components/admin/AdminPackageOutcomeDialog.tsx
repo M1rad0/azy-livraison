@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { Ban, CheckCircle2, ClockArrowUp, PackageX, X } from 'lucide-react'
+import { Ban, CheckCircle2, ClockArrowUp, EyeOff, PackageX, X } from 'lucide-react'
 import type { Courier, DailyOperationPackage, DeliveryPackageOutcome } from '../../api/admin'
 import { formatAriary } from './adminHelpers'
 import { CourierCombobox } from './CourierCombobox'
@@ -16,6 +16,7 @@ const choices: Array<{
   { value: 'POSTPONED', label: 'Reporté', detail: 'Aucun frais ni encaissement pour cette journée.', icon: ClockArrowUp },
   { value: 'RETURN_TO_SENDER', label: 'À retourner', detail: 'Les frais restent dus, même si aucun montant n’a été récupéré.', icon: PackageX },
   { value: 'CANCELLED', label: 'Annulé', detail: 'Résultat final visible dans le rapport, sans frais ni encaissement.', icon: Ban },
+  { value: 'OMITTED', label: 'Omis du rapport', detail: 'Comme une annulation, sans frais ni encaissement, mais absent des rapports et exports.', icon: EyeOff },
 ]
 
 export interface PackageOutcomeInput {

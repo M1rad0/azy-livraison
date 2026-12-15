@@ -1407,7 +1407,7 @@
 
 .admin-day-stats {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: .65rem;
   margin-bottom: .8rem;
 }
@@ -1455,6 +1455,7 @@
 .admin-outcome-chip { align-self: flex-start; padding: .32rem .48rem; color: #80501d; background: #fff2dd; border-radius: 99px; font-size: .59rem; font-weight: 800; }
 .admin-outcome-chip.is-delivered { color: #145c47; background: #e5f5ed; }
 .admin-outcome-chip.is-cancelled { color: #963b33; background: #fff0ed; }
+.admin-outcome-chip.is-omitted { color: #526675; background: #eef1f4; }
 .admin-outcome-chip.is-postponed, .admin-outcome-chip.is-return_to_sender { color: #80501d; background: #fff2dd; }
 .admin-outcome-chip.is-awaiting { color: var(--admin-navy); background: var(--admin-blue-soft); }
 .admin-day-package__note { grid-column: 1 / -1; margin: -.15rem 0 0; padding: .45rem .55rem; color: var(--admin-ink-soft); background: #f8fafc; border-radius: .55rem; font-size: .62rem; }

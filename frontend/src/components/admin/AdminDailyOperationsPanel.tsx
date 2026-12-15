@@ -6,6 +6,7 @@ import {
   CircleDollarSign,
   Clock3,
   Download,
+  EyeOff,
   FileSpreadsheet,
   FileText,
   ImageDown,
@@ -57,6 +58,7 @@ import { dispatchPlace } from './manualDispatchPresentation'
 const OUTCOME_LABELS: Record<DeliveryPackageOutcome, string> = {
   DELIVERED: 'Livré',
   CANCELLED: 'Annulé',
+  OMITTED: 'Omis du rapport',
   POSTPONED: 'Reporté',
   RETURN_TO_SENDER: 'À retourner',
 }
@@ -68,7 +70,7 @@ const DAY_STATUS = {
   CLOSED: 'Journée clôturée',
 } as const
 
-type OutcomeFilter = 'ALL' | 'AWAITING' | 'DELIVERED' | 'POSTPONED' | 'RETURN_TO_SENDER' | 'CANCELLED'
+type OutcomeFilter = 'ALL' | 'AWAITING' | DeliveryPackageOutcome
 
 function saveDownloadedReport(file: DownloadedReport) {
   const url = URL.createObjectURL(file.blob)
@@ -450,6 +452,7 @@ export function AdminDailyOperationsPanel({
             <article><span><Clock3 aria-hidden="true" /></span><div><strong>{day.counts.postponed}</strong><small>reportés</small></div></article>
             <article><span><PackageX aria-hidden="true" /></span><div><strong>{day.counts.returnToSender}</strong><small>à retourner</small></div></article>
             <article><span><PackageCheck aria-hidden="true" /></span><div><strong>{day.counts.cancelled}</strong><small>annulés</small></div></article>
+            <article><span><EyeOff aria-hidden="true" /></span><div><strong>{day.counts.omitted ?? 0}</strong><small>omis du rapport</small></div></article>
           </div>
 
           <section className="admin-day-workspace">
@@ -462,6 +465,7 @@ export function AdminDailyOperationsPanel({
                 <option value="POSTPONED">Reportés</option>
                 <option value="RETURN_TO_SENDER">À retourner</option>
                 <option value="CANCELLED">Annulés</option>
+                <option value="OMITTED">Omis du rapport</option>
               </select>
               <strong>{visiblePackages.length} résultat{visiblePackages.length > 1 ? 's' : ''}</strong>
             </header>
@@ -514,7 +518,7 @@ export function AdminDailyOperationsPanel({
                         aria-busy={busyAction === `details:${deliveryPackage.packageId}`} onClick={() => void editPackageDetails(deliveryPackage)}>
                         {busyAction === `details:${deliveryPackage.packageId}` ? <LoaderCircle className="admin-spin" aria-hidden="true" /> : <Pencil aria-hidden="true" />}Modifier le colis</button>
                     )}
-                    {day.status !== 'CLOSED' && deliveryPackage.finalOutcome !== 'CANCELLED' && (
+                    {day.status !== 'CLOSED' && deliveryPackage.finalOutcome !== 'CANCELLED' && deliveryPackage.finalOutcome !== 'OMITTED' && (
                       <button className="admin-button admin-button--ghost admin-button--small" type="button" disabled={clientClosed || Boolean(busyAction)} title={clientClosed ? 'Le compte de ce client est clôturé.' : undefined} onClick={() => { setDialogError(undefined); setEditingFeePackage(deliveryPackage) }}><CircleDollarSign aria-hidden="true" />Tarif</button>
                     )}
                     {(day.status === 'DISPATCHED' || (day.status === 'OPEN' && deliveryPackage.requestKind === 'EXPRESS'))
