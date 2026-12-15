@@ -13,7 +13,7 @@ export type VehicleType = 'MOTO' | 'BICYCLE'
 export type CourierWorkType = 'SALARIED' | 'RELIEF'
 export type DeliveryRequestStatus = 'PENDING' | 'PARTIALLY_DISPATCHED' | 'DISPATCHED' | 'CANCELLED'
 export type DeliveryPackageStatus = 'PENDING' | 'DISPATCHED' | 'UNASSIGNED'
-export type DeliveryPackageOutcome = 'DELIVERED' | 'CANCELLED' | 'POSTPONED' | 'RETURN_TO_SENDER'
+export type DeliveryPackageOutcome = 'DELIVERED' | 'CANCELLED' | 'POSTPONED' | 'RETURN_TO_SENDER' | 'OMITTED'
 export type DispatchStatus = 'GENERATING' | 'READY' | 'READY_WITH_WARNINGS' | 'FAILED' | 'CANCELLED' | 'SUPERSEDED'
 export type OperationDayStatus = 'OPEN' | 'DISPATCHING' | 'DISPATCHED' | 'CLOSED'
 export type ReportFormat = 'pdf' | 'xlsx'
@@ -466,6 +466,7 @@ export interface DailyOperationCounts {
   awaitingOutcome: number
   delivered: number
   cancelled: number
+  omitted?: number
   postponed: number
   returnToSender: number
   returnsCompleted: number

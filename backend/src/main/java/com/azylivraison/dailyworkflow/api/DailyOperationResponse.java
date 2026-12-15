@@ -71,7 +71,8 @@ public record DailyOperationResponse(
             int cancelled,
             int postponed,
             int returnToSender,
-            int returnsCompleted) {
+            int returnsCompleted,
+            int omitted) {
 
         static DayCountsResponse from(List<DailyPackageRecord> packages) {
             return new DayCountsResponse(
@@ -82,7 +83,8 @@ public record DailyOperationResponse(
                     count(packages, DeliveryPackageOutcome.CANCELLED),
                     count(packages, DeliveryPackageOutcome.POSTPONED),
                     count(packages, DeliveryPackageOutcome.RETURN_TO_SENDER),
-                    (int) packages.stream().filter(item -> item.returnCompletedAt() != null).count());
+                    (int) packages.stream().filter(item -> item.returnCompletedAt() != null).count(),
+                    count(packages, DeliveryPackageOutcome.OMITTED));
         }
 
         private static int count(List<DailyPackageRecord> packages, DeliveryPackageOutcome outcome) {

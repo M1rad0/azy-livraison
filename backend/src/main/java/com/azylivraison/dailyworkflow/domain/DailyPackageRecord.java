@@ -97,6 +97,7 @@ public record DailyPackageRecord(
     }
 
     public long recoveredAriary() {
+        if (finalOutcome != null && finalOutcome.cancellationLike()) return 0;
         return actualCollectedAriary == null ? 0 : actualCollectedAriary;
     }
 

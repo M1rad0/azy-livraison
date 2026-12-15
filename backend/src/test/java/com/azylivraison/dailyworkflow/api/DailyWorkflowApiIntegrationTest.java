@@ -935,6 +935,83 @@ class DailyWorkflowApiIntegrationTest {
     }
 
     @Test
+    void omittedOutcomesRemainEditableAndAuditedButDoNotCollectOrChargeBeforeClosing() throws Exception {
+        UUID packageId = packageId(createRequest(CLIENT_ID, SERVICE_DATE, 1), 0);
+        jdbcTemplate.update("""
+                UPDATE delivery_package SET amount_to_collect_ariary = 30000,
+                    delivery_fee_ariary = 5000, final_delivery_fee_ariary = 5000 WHERE id = ?
+                """, packageId);
+        installPlan(SERVICE_DATE, List.of(packageId));
+        updateOutcome(packageId, "DELIVERED", 27_500L, 1);
+        assertThat(cashBalance("COURIER:" + ACTUAL_COURIER_ID)).isEqualTo(27_500);
+
+        MvcResult omitted = updateOutcome(packageId, "OMITTED", 99_999L, 2);
+        JsonNode omission = packageNode(omitted, packageId);
+        assertThat(omission.path("finalOutcome").asText()).isEqualTo("OMITTED");
+        assertThat(omission.path("technicalStatus").asText()).isEqualTo("DISPATCHED");
+        assertThat(omission.hasNonNull("actualCourierId")).isFalse();
+        assertThat(omission.hasNonNull("actualCollectedAriary")).isFalse();
+        JsonNode day = objectMapper.readTree(omitted.getResponse().getContentAsString());
+        assertThat(day.path("counts").path("omitted").asInt()).isEqualTo(1);
+        assertThat(day.path("counts").path("cancelled").asInt()).isZero();
+        assertThat(day.path("counts").path("finalized").asInt()).isEqualTo(1);
+        assertThat(day.path("counts").path("awaitingOutcome").asInt()).isZero();
+        assertThat(day.path("totals").path("recoveredAriary").asLong()).isZero();
+        assertThat(day.path("totals").path("deliveryFeesAriary").asLong()).isZero();
+        assertThat(day.path("totals").path("amountToRemitAriary").asLong()).isZero();
+        assertThat(cashBalance("COURIER:" + ACTUAL_COURIER_ID)).isZero();
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT cancelled_before_processing_at FROM delivery_package WHERE id = ?
+                """, java.sql.Timestamp.class, packageId)).isNull();
+
+        updateOutcome(packageId, "CANCELLED", null, 3);
+        updateOutcome(packageId, "OMITTED", null, 4);
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM delivery_event
+                WHERE delivery_package_id = ? AND event_type = 'PACKAGE_OUTCOME_RECORDED'
+                  AND from_status = 'OMITTED' AND to_status = 'CANCELLED'
+                """, Long.class, packageId)).isEqualTo(1);
+
+        long version = closeClient(CLIENT_ID, 0);
+        assertThat(cashBalance("SELLER:" + CLIENT_ID)).isZero();
+        MvcResult closed = mockMvc.perform(post("/api/admin/delivery-days/{date}/close", SERVICE_DATE)
+                        .with(admin()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"version\":" + version + "}"))
+                .andExpect(status().isOk()).andReturn();
+        assertThat(packageNode(closed, packageId).path("finalOutcome").asText()).isEqualTo("OMITTED");
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT final_delivery_fee_ariary FROM delivery_package WHERE id = ?
+                """, Long.class, packageId)).as("the tariff history is retained, not billed").isEqualTo(5000);
+    }
+
+    @Test
+    void omittedOutcomeKeepsAuthorizationVersionAndClosureGuards() throws Exception {
+        UUID packageId = packageId(createRequest(CLIENT_ID, SERVICE_DATE, 1), 0);
+        String body = "{\"outcome\":\"OMITTED\",\"version\":%d}";
+        mockMvc.perform(put("/api/admin/delivery-days/{date}/packages/{id}/outcome", SERVICE_DATE, packageId)
+                        .with(admin()).contentType(MediaType.APPLICATION_JSON).content(body.formatted(0)))
+                .andExpect(status().isNotFound());
+        installPlan(SERVICE_DATE, List.of(packageId));
+        mockMvc.perform(put("/api/admin/delivery-days/{date}/packages/{id}/outcome", SERVICE_DATE, packageId)
+                        .with(client(CLIENT_ID)).contentType(MediaType.APPLICATION_JSON).content(body.formatted(1)))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(put("/api/admin/delivery-days/{date}/packages/{id}/outcome", SERVICE_DATE, packageId)
+                        .with(admin()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"outcome\":\"OMITTED\",\"version\":1,\"actualCourierId\":\""
+                                + ACTUAL_COURIER_ID + "\"}"))
+                .andExpect(status().isUnprocessableEntity());
+        updateOutcome(packageId, "OMITTED", null, 1);
+        mockMvc.perform(put("/api/admin/delivery-days/{date}/packages/{id}/outcome", SERVICE_DATE, packageId)
+                        .with(admin()).contentType(MediaType.APPLICATION_JSON).content(body.formatted(1)))
+                .andExpect(status().isConflict());
+        closeClient(CLIENT_ID, 0);
+        mockMvc.perform(put("/api/admin/delivery-days/{date}/packages/{id}/outcome", SERVICE_DATE, packageId)
+                        .with(admin()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"outcome\":\"CANCELLED\",\"version\":2}"))
+                .andExpect(status().isConflict());
+    }
+
+    @Test
     void correctsACancellationRecordedInTheReportAndSynchronizesOnlyActualCash() throws Exception {
         UUID packageId = packageId(createRequest(CLIENT_ID, SERVICE_DATE, 1), 0);
         jdbcTemplate.update("""
@@ -1110,7 +1187,7 @@ class DailyWorkflowApiIntegrationTest {
 
     private MvcResult updateOutcome(UUID packageId, String outcome, Long actual, long version) throws Exception {
         String actualJson = actual == null ? "null" : actual.toString();
-        String courierJson = "POSTPONED".equals(outcome) || "CANCELLED".equals(outcome)
+        String courierJson = "POSTPONED".equals(outcome) || "CANCELLED".equals(outcome) || "OMITTED".equals(outcome)
                 ? "null"
                 : "\"" + ACTUAL_COURIER_ID + "\"";
         return mockMvc.perform(put("/api/admin/delivery-days/{date}/packages/{id}/outcome",

@@ -187,6 +187,7 @@ public final class CourierStatementXlsxRenderer {
             case DELIVERED -> "Livré";
             case RETURN_TO_SENDER -> "Retourné à l'expéditeur";
             case CANCELLED -> "Annulé";
+            case OMITTED -> "Omis du rapport";
             case POSTPONED -> "Reporté";
         };
     }

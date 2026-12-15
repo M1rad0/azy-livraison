@@ -200,7 +200,13 @@ public class DailyReportService {
             throw new DailyWorkflowConflictException(
                     "Clôturez ce client avant de générer son rapport.");
         }
-        DailyReport report = clientReportView(build(day, null, null), accountId);
+        DailyReport general = build(day, null, null);
+        // A client whose only parcels are omitted still owns an empty closed
+        // report. Do not reintroduce that client in the general report just to
+        // make the individual report accessible, and retain legacy report IDs.
+        DailyReport report = general.clients().stream().anyMatch(item -> item.accountId().equals(accountId))
+                ? clientReportView(general, accountId)
+                : build(day, accountId, general.reportId());
         return new ClientReportMaterialization(
                 deriveClientReportId(report.reportId(), accountId), day.closureRevision(),
                 day.closedAt(), report);
@@ -209,11 +215,27 @@ public class DailyReportService {
     private DailyReport build(OperationDay day, UUID clientAccountId, UUID reportIdOverride) {
         ReportSource source = repository.load(day, clientAccountId);
         requireFinalOutcomes(source.packages());
-        List<PackageLine> packageLines = source.packages().stream()
+        // Keep the operational snapshot intact. Omission is a presentation and
+        // reporting rule, not deletion of the parcel or its outcome history.
+        List<DailyPackageRecord> visiblePackages = source.packages().stream()
+                .filter(this::visibleInReport)
+                .toList();
+        ReportSource visibleSource = new ReportSource(day, visiblePackages, source.context(),
+                source.clientIdentities(), source.successors());
+        List<PackageLine> packageLines = visiblePackages.stream()
                 .map(deliveryPackage -> packageLine(deliveryPackage, source.successors()))
                 .toList();
-        List<ClientSummary> clients = clientSummaries(source);
-        List<CourierSummary> couriers = courierSummaries(source);
+        List<ClientSummary> clients = clientSummaries(visibleSource);
+        if (clientAccountId != null && clients.isEmpty() && !source.packages().isEmpty()) {
+            // The account's own heading is still needed for an empty report;
+            // pickup labels, parcel contacts and courier groups remain absent.
+            DailyPackageRecord first = source.packages().getFirst();
+            ClientIdentity identity = source.clientIdentities().get(clientAccountId);
+            clients = List.of(new ClientSummary(clientAccountId, first.ownerDisplayName(),
+                    identity == null ? clientAccountId.toString() : identity.username(),
+                    first.ownerPhone(), totals(List.of())));
+        }
+        List<CourierSummary> couriers = courierSummaries(visibleSource);
         StringBuilder reportIdentity = new StringBuilder()
                 .append(day.serviceDate()).append('|')
                 .append(day.closureRevision()).append('|')
@@ -247,7 +269,7 @@ public class DailyReportService {
                 source.context().sourcePlanCount(),
                 day.closedAt(),
                 new Closure(day.closedAt(), day.closedByAccountId(), closedBy, day.closureRevision()),
-                totals(source.packages()),
+                totals(visiblePackages),
                 clients,
                 couriers,
                 packageLines);
@@ -358,6 +380,7 @@ public class DailyReportService {
     }
 
     private Totals totals(List<DailyPackageRecord> packages) {
+        int packageCount = 0;
         int delivered = 0;
         int cancelled = 0;
         int postponed = 0;
@@ -366,6 +389,8 @@ public class DailyReportService {
         long recovered = 0;
         long fees = 0;
         for (DailyPackageRecord deliveryPackage : packages) {
+            if (!visibleInReport(deliveryPackage)) continue;
+            packageCount++;
             DeliveryPackageOutcome outcome = deliveryPackage.finalOutcome();
             if (outcome != null) {
                 switch (outcome) {
@@ -376,6 +401,7 @@ public class DailyReportService {
                         returnToSender++;
                         if (deliveryPackage.returnCompletedAt() != null) returned++;
                     }
+                    case OMITTED -> { /* excluded before every report aggregation */ }
                 }
             }
             // Mobile Money is intentionally not consulted here.
@@ -383,8 +409,12 @@ public class DailyReportService {
             fees = Math.addExact(fees, deliveryPackage.chargedDeliveryFeeAriary());
         }
         return new Totals(
-                packages.size(), delivered, cancelled, postponed, returnToSender, returned,
+                packageCount, delivered, cancelled, postponed, returnToSender, returned,
                 recovered, fees, Math.subtractExact(recovered, fees));
+    }
+
+    private boolean visibleInReport(DailyPackageRecord deliveryPackage) {
+        return deliveryPackage.finalOutcome() != DeliveryPackageOutcome.OMITTED;
     }
 
     private void requireClient(DailyReport report, UUID accountId) {

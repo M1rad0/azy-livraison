@@ -343,6 +343,20 @@ describe('ClientPortal', () => {
     expect(createDeliveryRequest).toHaveBeenCalledTimes(1)
   })
 
+  it('conserve un colis omis dans l’historique sans frais ni nouvelle action d’annulation', async () => {
+    vi.mocked(listDeliveryRequests).mockResolvedValue([{
+      ...request,
+      packages: [{ ...request.packages[0], status: 'DISPATCHED', finalOutcome: 'OMITTED' }],
+    }])
+    render(<ClientPortal accessToken="client-token" />)
+    await screen.findByRole('heading', { name: 'Bonjour, Boutique Soa' })
+    fireEvent.click(screen.getByText('Boutique Analakely', { selector: '.client-history-card__identity strong' }))
+    expect(screen.getByText('Omis du rapport')).toBeInTheDocument()
+    expect(screen.getByText('Annulée')).toBeInTheDocument()
+    expect(screen.getByText(/frais facturés 0 Ar/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Annuler' })).not.toBeInTheDocument()
+  })
+
   it('permet au client d’annuler un colis encore en attente', async () => {
     vi.mocked(cancelDeliveryPackage).mockResolvedValue(undefined)
     vi.mocked(listDeliveryRequests)

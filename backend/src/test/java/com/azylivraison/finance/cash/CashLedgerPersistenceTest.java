@@ -16,15 +16,19 @@ import java.util.function.Supplier;
 import com.azylivraison.finance.service.FinanceConflictException;
 import com.azylivraison.finance.service.FinanceInputException;
 import com.azylivraison.finance.service.PaymentProofStorage;
+import com.azylivraison.finance.repository.FinanceRepository;
+import com.azylivraison.delivery.repository.ExpressFuelRepository;
 import com.zaxxer.hikari.HikariDataSource;
 
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.transaction.support.TransactionTemplate;
 import com.azylivraison.finance.domain.FinanceModels.ProofMetadata;
+import tools.jackson.databind.ObjectMapper;
 
 class CashLedgerPersistenceTest {
     @Test
@@ -56,6 +60,44 @@ class CashLedgerPersistenceTest {
             assertThat(f.balance(courierKey(f.otherCourier))).isZero();
             assertThatThrownBy(() -> f.run(() -> f.service.syncCollection(f.parcel, null, 1, f.admin)))
                     .isInstanceOf(FinanceInputException.class);
+        }
+    }
+
+    @Test
+    void omittedAndCancelledPackagesCreateNeitherCommissionNorFuelAndReverseTheirCollection() {
+        try (Fixture f = new Fixture(false)) {
+            UUID request = f.jdbc.queryForObject(
+                    "SELECT delivery_request_id FROM delivery_package WHERE id = ?", UUID.class, f.parcel);
+            f.jdbc.update("UPDATE delivery_request SET request_kind='EXPRESS', express_status='COMPLETED' WHERE id=?",
+                    request);
+            FinanceRepository finance = new FinanceRepository(f.jdbc, new NamedParameterJdbcTemplate(f.jdbc));
+            ExpressFuelRepository fuel = new ExpressFuelRepository(f.jdbc, new ObjectMapper());
+
+            for (String outcome : List.of("CANCELLED", "OMITTED")) {
+                f.jdbc.update("""
+                        UPDATE delivery_package SET final_outcome='DELIVERED',actual_collected_ariary=30000,
+                            outcome_recorded_at=CURRENT_TIMESTAMP,outcome_recorded_by_account_id=?,
+                            actual_delivery_courier_id=?,actual_delivery_courier_name='Hery',
+                            actual_delivery_vehicle_type='MOTO' WHERE id=?
+                        """, f.admin, f.courier, f.parcel);
+                f.run(() -> f.service.syncCollection(f.parcel, f.courier, 30_000, f.admin));
+                assertThat(finance.compensationSourceLines(f.date)).hasSize(1);
+                assertThat(fuel.deliveryStops(request)).hasSize(1);
+
+                f.jdbc.update("""
+                        UPDATE delivery_package SET final_outcome=?,actual_collected_ariary=NULL,
+                            actual_delivery_courier_id=NULL,actual_delivery_courier_name=NULL,
+                            actual_delivery_courier_contact=NULL,actual_delivery_vehicle_type=NULL WHERE id=?
+                        """, outcome, f.parcel);
+                f.run(() -> f.service.syncCollection(f.parcel, null, 0, f.admin));
+                long revision = f.snapshot().revision();
+                f.run(() -> f.service.syncCollection(f.parcel, null, 0, f.admin));
+
+                assertThat(finance.compensationSourceLines(f.date)).as(outcome).isEmpty();
+                assertThat(fuel.deliveryStops(request)).as(outcome).isEmpty();
+                assertThat(f.balance(courierKey(f.courier))).as(outcome).isZero();
+                assertThat(f.snapshot().revision()).isEqualTo(revision);
+            }
         }
     }
 

@@ -548,7 +548,8 @@
   background: #e6f5ee;
 }
 
-.client-package-status--cancelled {
+.client-package-status--cancelled,
+.client-package-status--omitted {
   color: #7a332d;
   background: #fff0ed;
 }

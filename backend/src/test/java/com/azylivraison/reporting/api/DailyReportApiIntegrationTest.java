@@ -28,6 +28,8 @@ import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -454,6 +456,162 @@ class DailyReportApiIntegrationTest {
                             .value(org.hamcrest.Matchers.contains(window[3])))
                     .andExpect(jsonPath("$.totals.amountToRemitAriary").value(9_000));
         }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"NORMAL", "EXPRESS"})
+    void omittedParcelsDisappearFromEveryReportButExplicitCancellationsStayVisible(String requestKind)
+            throws Exception {
+        installScenario(true);
+        omitPackage(DELIVERED_ID);
+        if (requestKind.equals("EXPRESS")) {
+            jdbcTemplate.update("UPDATE delivery_request SET request_kind='EXPRESS', express_status='COMPLETED' WHERE id=?",
+                    REQUEST_ONE_ID);
+        }
+
+        var general = reportService.getGeneralReport(SERVICE_DATE);
+        assertThat(general.packages()).extracting(item -> item.packageId())
+                .containsExactlyInAnyOrder(CANCELLED_ID, RETURN_ID, POSTPONED_ID);
+        assertThat(general.totals().packageCount()).isEqualTo(3);
+        assertThat(general.totals().cancelledCount()).isEqualTo(1);
+        assertThat(general.totals().deliveredCount()).isZero();
+        assertThat(general.totals().amountCollectedAriary()).isZero();
+        assertThat(general.totals().deliveryFeesAriary()).isEqualTo(4_000);
+        assertThat(general.totals().amountToRemitAriary()).isEqualTo(-4_000);
+        assertThat(general.couriers()).extracting(item -> item.displayName()).containsExactly("Hery");
+
+        mockMvc.perform(get("/api/client/reports/{date}", SERVICE_DATE).with(client(CLIENT_ONE_ID)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totals.packageCount").value(1))
+                .andExpect(jsonPath("$.totals.cancelledCount").value(1))
+                .andExpect(jsonPath("$.totals.amountCollectedAriary").value(0))
+                .andExpect(jsonPath("$.totals.deliveryFeesAriary").value(0))
+                .andExpect(jsonPath("$.packages.length()").value(1))
+                .andExpect(jsonPath("$.packages[0].packageId").value(CANCELLED_ID.toString()))
+                .andExpect(jsonPath("$.packages[0].outcome").value("CANCELLED"));
+        mockMvc.perform(get("/api/client/reports").with(client(CLIENT_ONE_ID)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].totals.packageCount").value(1))
+                .andExpect(jsonPath("$[0].totals.cancelledCount").value(1));
+
+        for (String path : new String[] {
+                "/api/admin/delivery-days/" + SERVICE_DATE + "/reports/general",
+                "/api/admin/delivery-days/" + SERVICE_DATE + "/reports/clients/" + CLIENT_ONE_ID,
+                "/api/client/reports/" + SERVICE_DATE
+        }) {
+            var auth = path.startsWith("/api/admin/") ? admin() : client(CLIENT_ONE_ID);
+            byte[] pdf = mockMvc.perform(get(path + ".pdf").with(auth))
+                    .andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray();
+            try (PDDocument document = Loader.loadPDF(pdf)) {
+                assertThat(new PDFTextStripper().getText(document).replaceAll("\\s+", " "))
+                        .contains("Annulation avant dispatch")
+                        .doesNotContain("Destinataire Mobile Money")
+                        .doesNotContain("Livreur réel : Fara")
+                        .doesNotContain("OMITTED");
+            }
+            byte[] xlsx = mockMvc.perform(get(path + ".xlsx").with(auth))
+                    .andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray();
+            try (XSSFWorkbook workbook = new XSSFWorkbook(new ByteArrayInputStream(xlsx))) {
+                assertThat(workbookText(workbook))
+                        .contains("Annulation avant dispatch")
+                        .doesNotContain("Destinataire Mobile Money")
+                        .doesNotContain("OMITTED");
+            }
+        }
+
+        // Photos rasterize the same already-filtered PDF, rather than building
+        // another parcel list which could accidentally restore omitted rows.
+        byte[] clientPdf = reportService.renderClientPdf(SERVICE_DATE, CLIENT_ONE_ID);
+        var expectedImage = new com.azylivraison.reporting.render.DailyReportImageRenderer()
+                .render(clientPdf, "comparison");
+        byte[] actualImage = mockMvc.perform(get("/api/client/reports/{date}.image", SERVICE_DATE)
+                        .with(client(CLIENT_ONE_ID)))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray();
+        assertThat(actualImage).isEqualTo(expectedImage.content());
+        assertThat(jdbcTemplate.queryForObject("SELECT final_outcome FROM delivery_package WHERE id=?",
+                String.class, DELIVERED_ID)).isEqualTo("OMITTED");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void anOmittedOnlyClientKeepsAnAccessibleEmptyReportWithoutAppearingInGeneralGroups(boolean clientClosure)
+            throws Exception {
+        installScenario(true);
+        omitPackage(DELIVERED_ID);
+        omitPackage(CANCELLED_ID);
+        if (clientClosure) {
+            jdbcTemplate.update("""
+                    INSERT INTO delivery_operation_client_closure (
+                        service_date, client_account_id, status, closure_revision, report_id,
+                        package_count, recovered_ariary, delivery_fees_ariary, amount_to_remit_ariary,
+                        closed_at, closed_by_account_id
+                    ) VALUES (?, ?, 'CLOSED', 1, ?, 0, 0, 0, 0, ?, ?)
+                    """, Date.valueOf(SERVICE_DATE), CLIENT_ONE_ID, UUID.randomUUID(),
+                    Timestamp.from(OUTCOME_AT.plusSeconds(7200)), ADMIN_ID);
+        }
+
+        var general = reportService.getGeneralReport(SERVICE_DATE);
+        assertThat(general.clients()).extracting(item -> item.accountId()).containsExactly(CLIENT_TWO_ID);
+        assertThat(general.packages()).hasSize(2);
+        assertThat(general.couriers()).extracting(item -> item.displayName()).containsExactly("Hery");
+        var clientReport = reportService.getClientReport(SERVICE_DATE, CLIENT_ONE_ID);
+        assertThat(clientReport.packages()).isEmpty();
+        assertThat(clientReport.totals()).isEqualTo(new com.azylivraison.reporting.domain.DailyReport.Totals(
+                0, 0, 0, 0, 0, 0, 0, 0, 0));
+        assertThat(reportService.listClientReportSnapshots(CLIENT_ONE_ID)).singleElement()
+                .satisfies(item -> assertThat(item.totals()).isEqualTo(clientReport.totals()));
+
+        mockMvc.perform(get("/api/client/reports/{date}", SERVICE_DATE).with(client(CLIENT_ONE_ID)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.packages.length()").value(0))
+                .andExpect(jsonPath("$.totals.packageCount").value(0))
+                .andExpect(jsonPath("$.totals.cancelledCount").value(0));
+        byte[] pdf = mockMvc.perform(get("/api/client/reports/{date}.pdf", SERVICE_DATE)
+                        .with(client(CLIENT_ONE_ID)))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray();
+        try (PDDocument document = Loader.loadPDF(pdf)) {
+            assertThat(new PDFTextStripper().getText(document))
+                    .doesNotContain("Retrait Rado")
+                    .doesNotContain("Destinataire Mobile Money")
+                    .doesNotContain("Annulation avant dispatch")
+                    .doesNotContain("Fara");
+        }
+        mockMvc.perform(get("/api/admin/delivery-days/{date}/reports/clients/{accountId}.xlsx",
+                        SERVICE_DATE, CLIENT_ONE_ID).with(admin())).andExpect(status().isOk());
+
+        omitPackage(RETURN_ID);
+        omitPackage(POSTPONED_ID);
+        var emptyGeneral = reportService.getGeneralReport(SERVICE_DATE);
+        assertThat(emptyGeneral.packages()).isEmpty();
+        assertThat(emptyGeneral.clients()).isEmpty();
+        assertThat(emptyGeneral.couriers()).isEmpty();
+        assertThat(emptyGeneral.totals()).isEqualTo(clientReport.totals());
+        mockMvc.perform(get("/api/admin/delivery-days/{date}/reports/general.pdf", SERVICE_DATE)
+                        .with(admin())).andExpect(status().isOk());
+    }
+
+    private void omitPackage(UUID packageId) {
+        jdbcTemplate.update("""
+                UPDATE delivery_package SET final_outcome='OMITTED', actual_collected_ariary=NULL,
+                    actual_delivery_courier_id=NULL, actual_delivery_courier_name=NULL,
+                    actual_delivery_courier_contact=NULL, actual_delivery_vehicle_type=NULL,
+                    return_completed_at=NULL, return_completed_by_account_id=NULL
+                WHERE id=?
+                """, packageId);
+    }
+
+    private String workbookText(XSSFWorkbook workbook) {
+        StringBuilder result = new StringBuilder();
+        for (Sheet sheet : workbook) {
+            for (Row row : sheet) {
+                for (var cell : row) {
+                    if (cell.getCellType() == org.apache.poi.ss.usermodel.CellType.STRING) {
+                        result.append(cell.getStringCellValue()).append('\n');
+                    }
+                }
+            }
+        }
+        return result.toString();
     }
 
     private void installScenario(boolean closed) {

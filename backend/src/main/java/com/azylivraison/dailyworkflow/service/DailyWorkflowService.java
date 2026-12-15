@@ -162,7 +162,7 @@ public class DailyWorkflowService {
                     : actualCollectedAriary;
             case RETURN_TO_SENDER -> actualCollectedAriary == null ? 0L : actualCollectedAriary;
             case POSTPONED -> null;
-            case CANCELLED -> null;
+            case CANCELLED, OMITTED -> null;
         };
         if ((outcome == DeliveryPackageOutcome.DELIVERED
                 || outcome == DeliveryPackageOutcome.RETURN_TO_SENDER)

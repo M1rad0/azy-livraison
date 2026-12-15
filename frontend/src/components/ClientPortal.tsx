@@ -64,6 +64,7 @@ const PACKAGE_STATUS: Record<DeliveryPackageStatus, string> = {
 const PACKAGE_OUTCOME: Record<DeliveryPackageOutcome, string> = {
   DELIVERED: 'Livré',
   CANCELLED: 'Annulé',
+  OMITTED: 'Omis du rapport',
   POSTPONED: 'Reporté',
   RETURN_TO_SENDER: 'À retourner',
 }
@@ -115,7 +116,7 @@ function RequestHistory({
       {requests.map((request) => {
         const processingPackages = request.packages.filter((item) => !item.finalOutcome).length
         const allCancelled = request.packages.length > 0
-          && request.packages.every((item) => item.finalOutcome === 'CANCELLED')
+          && request.packages.every((item) => item.finalOutcome === 'CANCELLED' || item.finalOutcome === 'OMITTED')
         const allFinalized = request.packages.length > 0
           && request.packages.every((item) => Boolean(item.finalOutcome))
         const cashToCollect = request.packages.reduce(

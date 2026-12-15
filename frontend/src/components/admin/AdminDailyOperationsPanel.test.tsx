@@ -74,6 +74,7 @@ function dayFixture(deliveryPackage: DailyOperationPackage = packageFixture): Da
       awaitingOutcome: 1 - finalized,
       delivered: deliveryPackage.finalOutcome === 'DELIVERED' ? 1 : 0,
       cancelled: deliveryPackage.finalOutcome === 'CANCELLED' ? 1 : 0,
+      omitted: deliveryPackage.finalOutcome === 'OMITTED' ? 1 : 0,
       postponed: deliveryPackage.finalOutcome === 'POSTPONED' ? 1 : 0,
       returnToSender: deliveryPackage.finalOutcome === 'RETURN_TO_SENDER' ? 1 : 0,
       returnsCompleted: deliveryPackage.returnCompletedAt ? 1 : 0,
@@ -144,6 +145,62 @@ describe('AdminDailyOperationsPanel', () => {
     cleanup()
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
+  })
+
+  it.each(['NORMAL', 'EXPRESS'] as const)('renseigne Omis du rapport pour un colis %s sans conserver son encaissement ni son livreur réel', async (requestKind) => {
+    const delivered: DailyOperationPackage = { ...packageFixture, requestKind, finalOutcome: 'DELIVERED', finalState: true,
+      actualCollectedAriary: 25_000, actualCourierId: 'courier-1', actualCourierName: 'Hery', recoveredAriary: 25_000,
+      chargedDeliveryFeeAriary: 3_000, amountToRemitAriary: 22_000 }
+    let operation = requestKind === 'EXPRESS' ? expressOnlyDayFixture(delivered) : dayFixture(delivered)
+    const fetchMock = vi.fn().mockImplementation((input: string | URL | Request) => {
+      const url = String(input)
+      if (url.endsWith('/outcome')) {
+        const omitted = { ...delivered, finalOutcome: 'OMITTED' as const, actualCollectedAriary: null,
+          actualCourierId: null, actualCourierName: null, recoveredAriary: 0, chargedDeliveryFeeAriary: 0,
+          amountToRemitAriary: 0, outcomeNote: 'Doublon à ne pas transmettre', version: 3 }
+        operation = requestKind === 'EXPRESS' ? expressOnlyDayFixture(omitted) : dayFixture(omitted)
+        return Promise.resolve(jsonResponse(operation))
+      }
+      return Promise.resolve(jsonResponse(url.endsWith('/client-closures') ? closureFixture(operation) : operation))
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    render(<AdminDailyOperationsPanel accessToken="admin-token" date="2026-08-24" couriers={couriers} onDateChange={vi.fn()} onOpenDispatch={vi.fn()} onChanged={vi.fn()} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Modifier' }))
+    fireEvent.click(screen.getByRole('radio', { name: /^Omis du rapport/ }))
+    expect(screen.queryByLabelText('Livreur réellement intervenu')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText(/Montant réellement récupéré/)).not.toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('Note facultative'), { target: { value: 'Doublon à ne pas transmettre' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Enregistrer cet état' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(fetchMock).toHaveBeenCalledWith('/api/admin/delivery-days/2026-08-24/packages/package-1/outcome', expect.objectContaining({
+      method: 'PUT', body: JSON.stringify({ outcome: 'OMITTED', actualCollectedAriary: null, actualCourierId: null,
+        note: 'Doublon à ne pas transmettre', version: 2 }),
+    }))
+    expect(screen.getByText('Omis du rapport', { selector: '.admin-outcome-chip' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Modifier' })).toBeEnabled()
+    expect(screen.queryByRole('button', { name: 'Tarif' })).not.toBeInTheDocument()
+    fireEvent.change(screen.getByRole('combobox', { name: /état/i }), { target: { value: 'OMITTED' } })
+    expect(screen.getByText('Rakoto')).toBeInTheDocument()
+    fireEvent.change(screen.getByRole('combobox', { name: /état/i }), { target: { value: 'CANCELLED' } })
+    expect(screen.queryByText('Rakoto')).not.toBeInTheDocument()
+  })
+
+  it.each(['CANCELLED', 'DELIVERED'] as const)('peut remplacer Omis du rapport par %s avant clôture', async (outcome) => {
+    const omitted: DailyOperationPackage = { ...packageFixture, finalOutcome: 'OMITTED', finalState: true }
+    const operation = dayFixture(omitted)
+    const fetchMock = vi.fn().mockImplementation((input: string | URL | Request) => Promise.resolve(jsonResponse(
+      String(input).endsWith('/client-closures') ? closureFixture(operation) : operation,
+    )))
+    vi.stubGlobal('fetch', fetchMock)
+    render(<AdminDailyOperationsPanel accessToken="admin-token" date="2026-08-24" couriers={couriers} onDateChange={vi.fn()} onOpenDispatch={vi.fn()} onChanged={vi.fn()} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Modifier' }))
+    expect(screen.getByRole('radio', { name: /^Omis du rapport/ })).toBeChecked()
+    fireEvent.click(screen.getByRole('radio', { name: outcome === 'CANCELLED' ? /^Annulé/ : /^Livré/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Enregistrer cet état' }))
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/admin/delivery-days/2026-08-24/packages/package-1/outcome', expect.objectContaining({
+      method: 'PUT', body: JSON.stringify({ outcome, actualCollectedAriary: outcome === 'DELIVERED' ? 25_000 : null,
+        actualCourierId: outcome === 'DELIVERED' ? 'courier-1' : null, note: null, version: 2 }),
+    })))
   })
 
   it.each([

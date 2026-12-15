@@ -61,6 +61,7 @@ function saveFile(blob: Blob, filename: string) {
 const OUTCOMES = {
   DELIVERED: 'Livré',
   CANCELLED: 'Annulé',
+  OMITTED: 'Omis du rapport',
   POSTPONED: 'Reporté',
   RETURN_TO_SENDER: 'À retourner',
 } as const

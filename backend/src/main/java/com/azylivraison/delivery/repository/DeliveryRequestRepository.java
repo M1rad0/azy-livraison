@@ -222,7 +222,7 @@ public class DeliveryRequestRepository {
                 WHERE dr.requested_date = ?
                   AND dr.request_kind = 'NORMAL'
                   AND dp.cancelled_before_processing_at IS NULL
-                  AND (dp.final_outcome IS NULL OR dp.final_outcome <> 'CANCELLED')
+                  AND (dp.final_outcome IS NULL OR dp.final_outcome NOT IN ('CANCELLED', 'OMITTED'))
                 """, Integer.class, Date.valueOf(date));
         return count == null ? 0 : count;
     }
@@ -364,7 +364,7 @@ public class DeliveryRequestRepository {
                              SELECT 1 FROM delivery_package active_package
                              WHERE active_package.delivery_request_id = dr.id
                                AND (active_package.final_outcome IS NULL
-                                    OR active_package.final_outcome <> 'CANCELLED')
+                                    OR active_package.final_outcome NOT IN ('CANCELLED', 'OMITTED'))
                          )
                         """);
             } else {
@@ -564,8 +564,8 @@ public class DeliveryRequestRepository {
                     List<StoredDeliveryPackage> packages = findPackages(request.id());
                     DeliveryRequestStatus effectiveStatus = !packages.isEmpty()
                             && packages.stream().allMatch(deliveryPackage ->
-                                    deliveryPackage.finalOutcome()
-                                            == com.azylivraison.delivery.domain.DeliveryPackageOutcome.CANCELLED)
+                                    deliveryPackage.finalOutcome() != null
+                                            && deliveryPackage.finalOutcome().cancellationLike())
                             ? DeliveryRequestStatus.CANCELLED
                             : request.status();
                     return new StoredDeliveryRequest(
