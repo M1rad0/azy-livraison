@@ -46,6 +46,11 @@ public class AdminDailyWorkflowController {
         return service.postponed(query).stream().map(PostponedPackageResponse::from).toList();
     }
 
+    @GetMapping("/delivery-packages/returns")
+    public List<PendingReturnResponse> pendingReturns(@RequestParam(required = false) String query) {
+        return service.pendingReturns(query).stream().map(PendingReturnResponse::from).toList();
+    }
+
     @PostMapping("/delivery-packages/{packageId}/cancel")
     public ResponseEntity<Void> cancel(
             @PathVariable UUID packageId,

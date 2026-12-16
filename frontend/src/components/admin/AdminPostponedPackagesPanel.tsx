@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { CalendarClock, CalendarDays, CheckCircle2, MapPin, Pencil, RefreshCw, Search, X } from 'lucide-react'
 import { carryForwardDeliveryPackage, getAdminDeliveryRequest, listCouriers, listPostponedPackages, type CarryForwardOptions, type Courier, type DeliveryPackage, type PostponedPackage } from '../../api/admin'
 import type { Location } from '../../api/csvImports'
@@ -6,6 +6,7 @@ import { ClientPackageDialog, packageWindowInput, type ClientPackageDraft } from
 import { LocationPicker } from '../LocationPicker'
 import { CourierCombobox } from './CourierCombobox'
 import { antananarivoToday, errorMessage, formatAriary, formatDate, locationLabel } from './adminHelpers'
+import { usePackageFollowUp } from './usePackageFollowUp'
 
 function firstTargetDate(sourceDate: string): string {
   const next = new Date(`${sourceDate}T12:00:00Z`)
@@ -159,41 +160,17 @@ function RescheduleDialog({
 }
 
 export function AdminPostponedPackagesPanel({ accessToken, onChanged }: { accessToken: string; onChanged: () => void }) {
-  const [items, setItems] = useState<PostponedPackage[]>([])
-  const [query, setQuery] = useState('')
-  const [appliedQuery, setAppliedQuery] = useState('')
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string>()
+  const { items, query, setQuery, appliedQuery, setAppliedQuery, loading, error, setError, load, remove } =
+    usePackageFollowUp(accessToken, listPostponedPackages)
   const [success, setSuccess] = useState<string>()
   const [selected, setSelected] = useState<PostponedPackage>()
   const [editingDetails, setEditingDetails] = useState<DeliveryPackage>()
   const [loadingDetailsId, setLoadingDetailsId] = useState<string>()
   const [saving, setSaving] = useState(false)
   const [dialogError, setDialogError] = useState<string>()
-  const loadId = useRef(0)
   const detailsController = useRef<AbortController | null>(null)
 
   useEffect(() => () => detailsController.current?.abort(), [])
-
-  const load = useCallback(async (signal?: AbortSignal) => {
-    const id = ++loadId.current
-    setLoading(true)
-    setError(undefined)
-    try {
-      const loaded = await listPostponedPackages(accessToken, appliedQuery, signal)
-      if (!signal?.aborted && id === loadId.current) setItems(loaded)
-    } catch (loadError) {
-      if (!signal?.aborted && id === loadId.current) setError(errorMessage(loadError))
-    } finally {
-      if (!signal?.aborted && id === loadId.current) setLoading(false)
-    }
-  }, [accessToken, appliedQuery])
-
-  useEffect(() => {
-    const controller = new AbortController()
-    void load(controller.signal)
-    return () => controller.abort()
-  }, [load])
 
   async function openCompleteReschedule(item: PostponedPackage) {
     detailsController.current?.abort()
@@ -233,7 +210,7 @@ export function AdminPostponedPackagesPanel({ accessToken, onChanged }: { access
       setSelected(undefined)
       setEditingDetails(undefined)
       setSuccess(`${selected.package.recipientName} est reprogrammé pour le ${formatDate(result.requestedDate)}.`)
-      setItems((current) => current.filter((item) => item.package.packageId !== selected.package.packageId))
+      remove(selected.package.packageId)
       onChanged()
       await load()
     } catch (saveError) {

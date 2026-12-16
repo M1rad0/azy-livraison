@@ -344,6 +344,14 @@ class ExpressDeliveryApiIntegrationTest {
                 .andExpect(jsonPath("$.packages[0].finalOutcome").value("RETURN_TO_SENDER"))
                 .andExpect(jsonPath("$.packages[0].version").value(3));
 
+        mockMvc.perform(get("/api/admin/delivery-packages/returns").with(admin()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].serviceDate").value(serviceDate))
+                .andExpect(jsonPath("$[0].package.packageId").value(packageId))
+                .andExpect(jsonPath("$[0].package.requestKind").value("EXPRESS"))
+                .andExpect(jsonPath("$[0].package.version").value(3));
+
         mockMvc.perform(post("/api/admin/delivery-days/{date}/clients/{clientId}/close",
                         serviceDate, CLIENT_ID)
                         .with(admin())
@@ -373,6 +381,8 @@ class ExpressDeliveryApiIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("CLOSED"))
                 .andExpect(jsonPath("$.packages[0].returnCompletedAt").exists());
+        mockMvc.perform(get("/api/admin/delivery-packages/returns").with(admin()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$").isEmpty());
     }
 
     @Test

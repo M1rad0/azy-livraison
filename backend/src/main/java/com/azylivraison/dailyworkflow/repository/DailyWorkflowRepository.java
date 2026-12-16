@@ -153,9 +153,7 @@ public class DailyWorkflowRepository {
                 Date.valueOf(day.serviceDate()));
     }
 
-    public List<PostponedPackage> findPostponedPackages(String query) {
-        String normalizedQuery = query == null || query.isBlank() ? null : query.trim().toLowerCase(java.util.Locale.ROOT);
-        String snapshotRevision = """
+    private static final String SELECT_FOLLOW_UP_PACKAGES = SELECT_PACKAGES.formatted("""
                 COALESCE((
                     SELECT client_closure.closure_revision
                     FROM delivery_operation_client_closure client_closure
@@ -165,9 +163,22 @@ public class DailyWorkflowRepository {
                     ORDER BY client_closure.closure_revision DESC
                     LIMIT 1
                 ), listing_day.closure_revision)
-                """;
-        return jdbcTemplate.query(SELECT_PACKAGES.formatted(snapshotRevision) + """
+                """) + """
                 WHERE p.cancelled_before_processing_at IS NULL
+                  AND ((dr.request_kind = 'NORMAL'
+                        AND source_plan.status IN ('READY', 'READY_WITH_WARNINGS')
+                        AND source_plan.lifecycle_status = 'ACTIVE')
+                       OR (dr.request_kind = 'EXPRESS'
+                           AND dr.express_status IN ('CONFIRMED', 'COMPLETED')))
+                """;
+
+    private static final String FOLLOW_UP_ORDER = """
+                ORDER BY listing_day.service_date, p.priority_at, dr.created_at, p.sequence_number, p.id
+                """;
+
+    public List<PostponedPackage> findPostponedPackages(String query) {
+        String normalizedQuery = normalizeFollowUpQuery(query);
+        return jdbcTemplate.query(SELECT_FOLLOW_UP_PACKAGES + """
                   AND p.final_outcome = 'POSTPONED'
                   AND successor.id IS NULL
                   AND (listing_day.status = 'CLOSED' OR EXISTS (
@@ -176,19 +187,27 @@ public class DailyWorkflowRepository {
                         AND closure.client_account_id = dr.owner_account_id
                         AND closure.status = 'CLOSED'
                   ))
-                  AND ((dr.request_kind = 'NORMAL'
-                        AND source_plan.status IN ('READY', 'READY_WITH_WARNINGS')
-                        AND source_plan.lifecycle_status = 'ACTIVE')
-                       OR (dr.request_kind = 'EXPRESS'
-                           AND dr.express_status IN ('CONFIRMED', 'COMPLETED')))
-                ORDER BY listing_day.service_date, p.priority_at, dr.created_at, p.sequence_number, p.id
-                """, (resultSet, rowNumber) -> new PostponedPackage(
+                """ + FOLLOW_UP_ORDER, (resultSet, rowNumber) -> new PostponedPackage(
                         resultSet.getObject("source_service_date", LocalDate.class),
                         mapDailyPackage(resultSet, rowNumber),
                         resultSet.getObject("suggested_holder_courier_id", UUID.class), null))
                 .stream()
-                .filter(item -> normalizedQuery == null || matchesPostponedQuery(item.deliveryPackage(), normalizedQuery))
+                .filter(item -> matchesFollowUpQuery(item.deliveryPackage(), normalizedQuery))
                 .map(this::withSuggestedHolder)
+                .toList();
+    }
+
+    public List<PendingReturn> findPendingReturns(String query) {
+        String normalizedQuery = normalizeFollowUpQuery(query);
+        // Physical hand-back can be recorded immediately, including after a client or day closes.
+        return jdbcTemplate.query(SELECT_FOLLOW_UP_PACKAGES + """
+                  AND p.final_outcome = 'RETURN_TO_SENDER'
+                  AND p.return_completed_at IS NULL
+                """ + FOLLOW_UP_ORDER, (resultSet, rowNumber) -> new PendingReturn(
+                        resultSet.getObject("source_service_date", LocalDate.class),
+                        mapDailyPackage(resultSet, rowNumber)))
+                .stream()
+                .filter(item -> matchesFollowUpQuery(item.deliveryPackage(), normalizedQuery))
                 .toList();
     }
 
@@ -257,9 +276,17 @@ public class DailyWorkflowRepository {
         }
     }
 
-    private boolean matchesPostponedQuery(DailyPackageRecord item, String query) {
+    private String normalizeFollowUpQuery(String query) {
+        return query == null || query.isBlank() ? null : query.trim().toLowerCase(java.util.Locale.ROOT);
+    }
+
+    private boolean matchesFollowUpQuery(DailyPackageRecord item, String query) {
+        if (query == null) return true;
         return java.util.stream.Stream.of(item.ownerDisplayName(), item.ownerPhone(), item.recipientName(),
-                        item.contact(), item.pickup().label(), item.destination().label(), item.outcomeNote())
+                        item.contact(), item.pickupContact(), item.pickup().label(), item.pickup().query(),
+                        item.destination().label(), item.destination().query(), item.outcomeNote(),
+                        item.actualCourierName() == null ? item.distributorCourierName() : item.actualCourierName(),
+                        item.actualCourierContact())
                 .anyMatch(value -> value != null && value.toLowerCase(java.util.Locale.ROOT).contains(query));
     }
 
@@ -903,6 +930,9 @@ public class DailyWorkflowRepository {
 
     public record PostponedPackage(LocalDate serviceDate, DailyPackageRecord deliveryPackage,
             UUID suggestedHolderCourierId, String suggestedHolderCourierName) {
+    }
+
+    public record PendingReturn(LocalDate serviceDate, DailyPackageRecord deliveryPackage) {
     }
 
     public record CourierSnapshot(UUID courierId, String name, String contact, String vehicleType) {

@@ -98,6 +98,7 @@ function portalFetchMock(
     ]))
     if (input === '/api/admin/clients') return Promise.resolve(jsonResponse([]))
     if (input === '/api/admin/delivery-packages/postponed') return Promise.resolve(jsonResponse([]))
+    if (input === '/api/admin/delivery-packages/returns') return Promise.resolve(jsonResponse([]))
     if (input === '/api/admin/settings/pricing') return Promise.resolve(jsonResponse(pricingPolicy))
     if (input === '/api/admin/couriers') return Promise.resolve(jsonResponse([]))
     if (input === '/api/admin/vehicle-presets') return Promise.resolve(jsonResponse([]))
@@ -444,6 +445,18 @@ describe('AdminPortal', () => {
     expect(await screen.findByRole('heading', { name: 'Colis reportés' })).toBeInTheDocument()
     expect(await screen.findByText('Aucun colis à reprogrammer')).toBeInTheDocument()
     expect(fetchMock).toHaveBeenCalledWith('/api/admin/delivery-packages/postponed', expect.anything())
+  })
+
+  it('ouvre tous les retours sans choisir de journée et sans charger les reports', async () => {
+    const fetchMock = portalFetchMock()
+    vi.stubGlobal('fetch', fetchMock)
+    render(<AdminPortal accessToken="admin-token" />)
+    await screen.findByText('Boutique Rado')
+    fireEvent.click(screen.getByRole('button', { name: /Retours/ }))
+    expect(await screen.findByRole('heading', { name: 'Colis à retourner' })).toBeInTheDocument()
+    expect(await screen.findByText('Aucun retour en attente')).toBeInTheDocument()
+    expect(fetchMock).toHaveBeenCalledWith('/api/admin/delivery-packages/returns', expect.anything())
+    expect(fetchMock).not.toHaveBeenCalledWith('/api/admin/delivery-packages/postponed', expect.anything())
   })
 
   it('prépare automatiquement toute la file admissible sans sélection manuelle', async () => {
