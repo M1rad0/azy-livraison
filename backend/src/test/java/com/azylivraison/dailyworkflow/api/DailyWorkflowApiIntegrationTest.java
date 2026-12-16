@@ -479,6 +479,77 @@ class DailyWorkflowApiIntegrationTest {
     }
 
     @Test
+    void pendingReturnsSpanOpenAndClosedDaysAndLeaveTheQueueWhenReturnedOrCorrected() throws Exception {
+        String returns = "/api/admin/delivery-packages/returns";
+        mockMvc.perform(get(returns)).andExpect(status().isUnauthorized());
+        mockMvc.perform(get(returns).with(client(CLIENT_ID))).andExpect(status().isForbidden());
+
+        JsonNode firstRequest = createRequest(CLIENT_ID, SERVICE_DATE, 2);
+        UUID firstReturn = packageId(firstRequest, 0);
+        UUID notAReturn = packageId(firstRequest, 1);
+        installPlan(SERVICE_DATE, List.of(firstReturn, notAReturn));
+        updateOutcome(firstReturn, "RETURN_TO_SENDER", 0L, 1);
+        updateOutcome(notAReturn, "CANCELLED", null, 1);
+        mockMvc.perform(get(returns).with(admin()).param("query", "  LIVREUR RÉEL  "))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].serviceDate").value(SERVICE_DATE.toString()))
+                .andExpect(jsonPath("$[0].package.packageId").value(firstReturn.toString()))
+                .andExpect(jsonPath("$[0].package.actualCourierName").value("Livreur réel"))
+                .andExpect(jsonPath("$[0].package.pickup.label").value("Boutique client"))
+                .andExpect(jsonPath("$[0].package.version").value(2));
+
+        long dayVersion = closeClient(CLIENT_ID, 0);
+        mockMvc.perform(post("/api/admin/delivery-days/{date}/close", SERVICE_DATE)
+                        .with(admin()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"version\":" + dayVersion + "}"))
+                .andExpect(status().isOk());
+        jdbcTemplate.update("UPDATE app_account SET display_name = 'Nouveau nom' WHERE id = ?", CLIENT_ID);
+
+        LocalDate nextDay = SERVICE_DATE.plusDays(1);
+        LocalDate requestedDate = SERVICE_DATE.minusDays(1);
+        UUID secondReturn = packageId(createRequest(OTHER_CLIENT_ID, requestedDate, 1), 0);
+        installPlan(nextDay, List.of(secondReturn));
+        String outcomePath = "/api/admin/delivery-days/{date}/packages/{id}/outcome";
+        mockMvc.perform(put(outcomePath, nextDay, secondReturn)
+                        .with(admin()).contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"outcome":"RETURN_TO_SENDER","actualCourierId":"%s","version":1}
+                                """.formatted(ACTUAL_COURIER_ID)))
+                .andExpect(status().isOk());
+        mockMvc.perform(get(returns).with(admin()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[0].package.packageId").value(firstReturn.toString()))
+                .andExpect(jsonPath("$[0].package.ownerDisplayName").value("Client workflow"))
+                .andExpect(jsonPath("$[1].package.packageId").value(secondReturn.toString()))
+                .andExpect(jsonPath("$[1].package.requestedDate").value(requestedDate.toString()))
+                .andExpect(jsonPath("$[1].serviceDate").value(nextDay.toString()));
+        mockMvc.perform(get(returns).with(admin()).param("query", "autre client"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].package.packageId").value(secondReturn.toString()));
+        mockMvc.perform(get(returns).with(admin()).param("query", "introuvable"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$").isEmpty());
+
+        String handBack = "/api/admin/delivery-days/{date}/packages/{id}/return-completed";
+        mockMvc.perform(post(handBack, SERVICE_DATE, firstReturn).with(admin())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"version\":1}"))
+                .andExpect(status().isConflict());
+        mockMvc.perform(post(handBack, SERVICE_DATE, firstReturn).with(admin())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"version\":2}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("CLOSED"));
+        mockMvc.perform(get(returns).with(admin()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].package.packageId").value(secondReturn.toString()));
+        mockMvc.perform(put(outcomePath, nextDay, secondReturn).with(admin())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"outcome\":\"CANCELLED\",\"version\":2}"))
+                .andExpect(status().isOk());
+        mockMvc.perform(get(returns).with(admin()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$").isEmpty());
+    }
+
+    @Test
     void postponedListKeepsEachClientsClosedIdentityAfterAnotherClientCloses() throws Exception {
         UUID firstPackage = packageId(createRequest(CLIENT_ID, SERVICE_DATE, 1), 0);
         UUID secondPackage = packageId(createRequest(OTHER_CLIENT_ID, SERVICE_DATE, 1), 0);

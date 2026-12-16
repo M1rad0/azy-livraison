@@ -45,7 +45,9 @@ describe('Briefing dispatch views and text', () => {
   })
   afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.clearAllMocks(); vi.unstubAllGlobals() })
 
-  it('charge les retours du détenteur et les retire du briefing dès qu’ils ont changé', async () => {
+  it.each(['génération', 'copie'] as const)('retire un retour confirmé de la vue et des textes FR/MG avant la %s', async (action) => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    vi.stubGlobal('navigator', { clipboard: { writeText } })
     const draft = finalized()
     const item = { packageId: 'old-return', holderCourierId: 'c1', holderCourierName: 'Baptiste', ownerAccountId: 'seller',
       sellerName: 'Vendeur Soa', sellerContact: '0381415216', recipientName: 'Miora', contact: '0340000000',
@@ -58,14 +60,21 @@ describe('Briefing dispatch views and text', () => {
     fireEvent.click(messageButton())
     await screen.findByRole('dialog')
     expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toContain('retourner au point de récupération Dépôt Soa — client : Vendeur Soa')
-    fireEvent.click(screen.getByRole('button', { name: 'Fermer le briefing texte' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Malagasy' }))
+    expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toContain('Entana haverina :')
+    fireEvent.click(screen.getByRole('tab', { name: 'Français' }))
+    if (action === 'génération') fireEvent.click(screen.getByRole('button', { name: 'Fermer le briefing texte' }))
     vi.mocked(getManualDraftPendingReturns).mockResolvedValue([])
-    fireEvent.click(screen.getByRole('button', { name: 'Générer le briefing' }))
+    fireEvent.click(screen.getByRole('button', { name: action === 'génération' ? 'Générer le briefing' : 'Copier le texte' }))
     expect(await screen.findByText(/Les informations des colis ont changé/)).toBeInTheDocument()
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(writeText).not.toHaveBeenCalled()
+    expect(screen.queryByRole('region', { name: 'Colis à retourner' })).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Générer le briefing' }))
     await screen.findByRole('dialog')
-    expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).not.toContain('Colis à retourner :')
+    expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).not.toMatch(/Colis à retourner :|Dépôt Soa/)
+    fireEvent.click(screen.getByRole('tab', { name: 'Malagasy' }))
+    expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).not.toMatch(/Entana haverina :|Dépôt Soa/)
   })
 
   it('ne propose pas de texte incomplet lorsque les retours ne peuvent pas être vérifiés', async () => {

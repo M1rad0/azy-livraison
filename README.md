@@ -130,6 +130,8 @@ Le choix **Omis du rapport** est disponible en dernier dans **Compte rendu → R
 
 Le compte rendu affiche aussi le créneau demandé (début/fin, Matin ou Soir), distinct d'un éventuel horaire de passage prévu.
 
+Dans **Administration → Retours**, les colis normaux et express **À retourner** sont regroupés toutes dates confondues, du plus ancien au plus récent. Recherchez le vendeur, le livreur, le destinataire, un contact ou un lieu, puis choisissez **Retour effectué → Confirmer le retour** une fois le colis rendu au vendeur. Cette action reste possible après clôture, sans rouvrir la journée. Elle retire le colis de la file et des rappels du briefing au prochain chargement, y compris des textes français et malagasy. Le compte rendu d’origine conserve la mention **Remis à l’expéditeur**.
+
 Dans **Reportés**, l'action **Modifier et reprogrammer** reprend le formulaire complet du colis avant de créer sa nouvelle livraison normale. Le compte rendu d'origine, le tarif enregistré et la priorité restent conservés ; la date cible reste soumise à la capacité et aux verrous habituels. Le report simple reste disponible. L'option **Le colis est déjà avec nous** permet de confirmer son livreur détenteur : le dernier intervenant connu est proposé, en privilégiant le livreur réel puis l'affectation finale après échanges. Aucun nouveau retrait vendeur n'est créé pour ce colis. Le détenteur doit être présent dans les livreurs du nouveau dispatch ; s'il confie le colis à un autre livreur, la passation apparaît dans les échanges et les briefings.
 
 Le livreur prévu par l'optimiseur et le livreur réellement intervenu sont deux données distinctes. Lors du compte rendu, l'affectation prévue est proposée par défaut mais l'administrateur peut choisir n'importe quel profil livreur, même inactif ou absent du dispatch. Ce choix est obligatoire pour `DELIVERED` et `RETURN_TO_SENDER`, les deux issues facturées, puis son identité est conservée sous forme de snapshot pour les futurs calculs de rémunération. Les anciens comptes rendus ne sont pas attribués automatiquement : sans preuve d'exécution, ils restent explicitement non renseignés.
@@ -704,6 +706,7 @@ La création d'un dispatch ne reçoit aucun `packageIds` : elle sélectionne obl
 | `PUT` | `/api/admin/delivery-packages/{id}/report-details` | Corriger les détails après dispatch, sans recalcul du tarif ni modification des encaissements ; exige `expectedVersion` |
 | `PUT` | `/api/admin/delivery-days/{date}/packages/{id}/outcome` | Enregistrer ou corriger l'issue finale, le montant et le `actualCourierId` d'un colis |
 | `GET` | `/api/admin/delivery-packages/postponed?query=` | Rechercher les colis reportés après clôture, encore à reprogrammer |
+| `GET` | `/api/admin/delivery-packages/returns?query=` | Rechercher les retours vendeur en attente, toutes journées confondues, même après clôture |
 | `POST` | `/api/admin/delivery-days/{date}/packages/{id}/carry-forward` | Créer le colis lié à la date `targetDate` choisie, avec son nouveau retrait |
 | `POST` | `/api/admin/delivery-days/{date}/packages/{id}/return-completed` | Confirmer le retour physique à l'expéditeur |
 | `POST` | `/api/admin/delivery-days/{date}/close` | Clôturer après validation des états finaux et des comptes clients |

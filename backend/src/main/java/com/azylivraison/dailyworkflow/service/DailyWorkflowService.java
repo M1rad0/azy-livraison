@@ -15,6 +15,7 @@ import com.azylivraison.dailyworkflow.repository.DailyWorkflowRepository.CarryFo
 import com.azylivraison.dailyworkflow.repository.DailyWorkflowRepository.CourierSnapshot;
 import com.azylivraison.dailyworkflow.repository.DailyWorkflowRepository.DeliveryFeeRecord;
 import com.azylivraison.dailyworkflow.repository.DailyWorkflowRepository.PackageForUpdate;
+import com.azylivraison.dailyworkflow.repository.DailyWorkflowRepository.PendingReturn;
 import com.azylivraison.dailyworkflow.repository.DailyWorkflowRepository.PostponedPackage;
 import com.azylivraison.dailyworkflow.repository.DailyWorkflowRepository.SettingsSnapshot;
 import com.azylivraison.delivery.domain.ConfirmedLocation;
@@ -71,6 +72,11 @@ public class DailyWorkflowService {
     @Transactional(readOnly = true)
     public List<PostponedPackage> postponed(String query) {
         return repository.findPostponedPackages(query);
+    }
+
+    @Transactional(readOnly = true)
+    public List<PendingReturn> pendingReturns(String query) {
+        return repository.findPendingReturns(query);
     }
 
     @Transactional

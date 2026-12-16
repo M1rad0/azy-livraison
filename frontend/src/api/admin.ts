@@ -590,9 +590,12 @@ export interface CarryForwardResult {
   requestedDate: string
 }
 
-export interface PostponedPackage {
+export interface DatedOperationPackage {
   serviceDate: string
   package: DailyOperationPackage
+}
+
+export interface PostponedPackage extends DatedOperationPackage {
   suggestedHolderCourierId?: string | null
   suggestedHolderCourierName?: string | null
 }
@@ -1356,6 +1359,11 @@ export function carryForwardDeliveryPackage(
 export function listPostponedPackages(accessToken: string, query = '', signal?: AbortSignal) {
   const suffix = query.trim() ? `?query=${encodeURIComponent(query.trim())}` : ''
   return adminRequest<PostponedPackage[]>(`delivery-packages/postponed${suffix}`, accessToken, { signal })
+}
+
+export function listPendingReturns(accessToken: string, query = '', signal?: AbortSignal) {
+  const suffix = query.trim() ? `?query=${encodeURIComponent(query.trim())}` : ''
+  return adminRequest<DatedOperationPackage[]>(`delivery-packages/returns${suffix}`, accessToken, { signal })
 }
 
 export function closeDeliveryDay(serviceDate: string, version: number, accessToken: string) {

@@ -21,6 +21,15 @@ describe('Routes financières non listées', () => {
     expect(screen.getByLabelText('Section ouverte')).toHaveTextContent(/^payouts$/)
     expect(window.location.hash).toBe('#/admin/payouts')
   })
+  it('place Retours après Reportés dans la barre admin', () => {
+    render(shell())
+    const reports = screen.getByRole('link', { name: /^Reportés/ })
+    const returns = screen.getByRole('link', { name: /^Retours/ })
+    expect(reports.nextElementSibling).toBe(returns)
+    fireEvent.click(returns)
+    expect(screen.getByLabelText('Section ouverte')).toHaveTextContent(/^returns$/)
+    expect(window.location.hash).toBe('#/admin/returns')
+  })
   it.each(['finance-legacy-clients', 'finance-legacy-couriers'])('ouvre %s par URL sans lien dans la navigation', (route) => {
     window.history.replaceState(null, '', `/#/admin/${route}`)
     render(shell())
