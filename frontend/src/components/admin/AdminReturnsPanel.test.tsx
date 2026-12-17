@@ -23,8 +23,91 @@ function response(body: unknown, status = 200) {
   return { ok: status < 400, status, json: async () => body }
 }
 
+function historyPage(items: DatedOperationPackage[], page = 0, totalElements = items.length) {
+  return response({ items, page, size: 20, totalElements, totalPages: Math.ceil(totalElements / 20) })
+}
+
+const completed: DatedOperationPackage = {
+  ...item,
+  package: { ...item.package, returnCompletedAt: '2026-11-13T22:45:00Z' },
+}
+
 describe('Retours aux vendeurs', () => {
   afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+
+  it('charge l’historique à la demande après confirmation, en lecture seule et à l’heure de Tana', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(response([item]))
+      .mockResolvedValueOnce(response({ serviceDate: item.serviceDate }))
+      .mockResolvedValueOnce(response([])).mockResolvedValueOnce(historyPage([completed]))
+    vi.stubGlobal('fetch', fetchMock)
+    render(<AdminReturnsPanel accessToken="token" />)
+    const pending = screen.getByRole('tab', { name: 'En attente', selected: true })
+    fireEvent.click(await screen.findByRole('button', { name: /Retour effectué/ }))
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmer le retour' }))
+    await screen.findByText('Aucun retour en attente')
+    fireEvent.click(screen.getByRole('tab', { name: 'Historique' }))
+    const row = await screen.findByRole('article')
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/admin/delivery-packages/returns/history?page=0&size=20', expect.anything())
+    expect(screen.getByRole('tabpanel', { name: 'Historique' })).toContainElement(row)
+    expect(row).toHaveTextContent('12 novembre 2026')
+    expect(row).toHaveTextContent('Remis au vendeur')
+    expect(row).toHaveTextContent(/14 novembre 2026.*01:45/)
+    expect(row).toHaveTextContent('Boutique Soa')
+    expect(row).toHaveTextContent('Jean')
+    expect(within(row).queryByRole('button')).not.toBeInTheDocument()
+    expect(screen.queryByText('Retour confirmé')).not.toBeInTheDocument()
+    fireEvent.click(pending)
+    expect(screen.getByText('Aucun retour en attente')).toBeInTheDocument()
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1)
+  })
+
+  it('pagine côté API, repart à la première page après recherche et conserve les saisies de chaque onglet', async () => {
+    const older = { ...completed, package: { ...completed.package, recipientName: 'Miora', packageId: 'p2' } }
+    const fetchMock = vi.fn().mockResolvedValueOnce(response([item]))
+      .mockResolvedValueOnce(historyPage([completed], 0, 21))
+      .mockResolvedValueOnce(historyPage([older], 1, 21))
+      .mockResolvedValueOnce(historyPage([]))
+      .mockResolvedValueOnce(historyPage([]))
+    vi.stubGlobal('fetch', fetchMock)
+    render(<AdminReturnsPanel accessToken="token" />)
+    await screen.findByText('Rakoto')
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Jean' } })
+    fireEvent.keyDown(screen.getByRole('tab', { name: 'En attente' }), { key: 'ArrowRight' })
+    expect(screen.getByRole('tab', { name: 'Historique' })).toHaveFocus()
+    expect(screen.getByRole('searchbox')).toHaveValue('')
+    expect(await screen.findByText('21 colis')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Page suivante' }))
+    await screen.findByText('Miora')
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/admin/delivery-packages/returns/history?page=1&size=20', expect.anything())
+    expect(screen.getByRole('button', { name: 'Page suivante' })).toBeDisabled()
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Soa & Cie' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Rechercher' }))
+    await screen.findByText('Aucun retour pour cette recherche')
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/admin/delivery-packages/returns/history?page=0&size=20&query=Soa+%26+Cie', expect.anything())
+    fireEvent.click(screen.getByRole('tab', { name: 'En attente' }))
+    expect(screen.getByRole('searchbox')).toHaveValue('Jean')
+    expect(screen.getByRole('button', { name: /Retour effectué/ })).toBeEnabled()
+    fireEvent.click(screen.getByRole('tab', { name: 'Historique' }))
+    expect(screen.getByRole('searchbox')).toHaveValue('Soa & Cie')
+    await screen.findByText('Aucun retour pour cette recherche')
+  })
+
+  it('isole une erreur d’historique et peut réessayer sans modifier les retours à traiter', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(response([item]))
+      .mockResolvedValueOnce(response({ message: 'Historique indisponible.' }, 503))
+      .mockResolvedValueOnce(historyPage([]))
+    vi.stubGlobal('fetch', fetchMock)
+    render(<AdminReturnsPanel accessToken="token" />)
+    await screen.findByText('Rakoto')
+    fireEvent.click(screen.getByRole('tab', { name: 'Historique' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Historique indisponible.')
+    fireEvent.click(screen.getByRole('button', { name: 'Actualiser les retours' }))
+    await screen.findByText('Aucun retour confirmé')
+    fireEvent.click(screen.getByRole('tab', { name: 'En attente' }))
+    expect(screen.getByText('Rakoto')).toBeInTheDocument()
+    expect(fetchMock.mock.calls.every(([, init]) => !init?.method)).toBe(true)
+  })
 
   it('affiche toutes les dates, le point de retrait et le livreur réel puis confirme uniquement le bon colis', async () => {
     const express: DatedOperationPackage = { serviceDate: '2026-11-18', package: {

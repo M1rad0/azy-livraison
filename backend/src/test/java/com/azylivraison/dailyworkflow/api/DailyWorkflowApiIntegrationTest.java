@@ -542,11 +542,72 @@ class DailyWorkflowApiIntegrationTest {
         mockMvc.perform(get(returns).with(admin()))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1))
                 .andExpect(jsonPath("$[0].package.packageId").value(secondReturn.toString()));
+        mockMvc.perform(get(returns + "/history").with(admin()).param("query", "client workflow"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(1))
+                .andExpect(jsonPath("$.items[0].serviceDate").value(SERVICE_DATE.toString()))
+                .andExpect(jsonPath("$.items[0].package.ownerDisplayName").value("Client workflow"))
+                .andExpect(jsonPath("$.items[0].package.packageId").value(firstReturn.toString()))
+                .andExpect(jsonPath("$.items[0].package.returnCompletedAt").exists());
         mockMvc.perform(put(outcomePath, nextDay, secondReturn).with(admin())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"outcome\":\"CANCELLED\",\"version\":2}"))
                 .andExpect(status().isOk());
         mockMvc.perform(get(returns).with(admin()))
                 .andExpect(status().isOk()).andExpect(jsonPath("$").isEmpty());
+    }
+
+    @Test
+    void returnHistoryIsAdminOnlyAndOnlyIncludesConfirmedHandBacksInReverseOrder() throws Exception {
+        String history = "/api/admin/delivery-packages/returns/history";
+        mockMvc.perform(get(history)).andExpect(status().isUnauthorized());
+        mockMvc.perform(get(history).with(client(CLIENT_ID))).andExpect(status().isForbidden());
+        mockMvc.perform(get(history).with(admin()).param("page", "-1")).andExpect(status().isUnprocessableEntity());
+        mockMvc.perform(get(history).with(admin()).param("size", "0")).andExpect(status().isUnprocessableEntity());
+        mockMvc.perform(get(history).with(admin()).param("size", "101")).andExpect(status().isUnprocessableEntity());
+        mockMvc.perform(get(history).with(admin()).param("query", "a".repeat(201)))
+                .andExpect(status().isUnprocessableEntity());
+
+        JsonNode request = createRequest(CLIENT_ID, SERVICE_DATE, 3);
+        UUID older = packageId(request, 0);
+        UUID newer = packageId(request, 1);
+        UUID pending = packageId(request, 2);
+        installPlan(SERVICE_DATE, List.of(older, newer, pending));
+        for (UUID id : List.of(older, newer, pending)) updateOutcome(id, "RETURN_TO_SENDER", 0L, 1);
+        mockMvc.perform(get(history).with(admin())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items").isEmpty()).andExpect(jsonPath("$.totalElements").value(0))
+                .andExpect(jsonPath("$.totalPages").value(0)).andExpect(jsonPath("$.page").value(0))
+                .andExpect(jsonPath("$.size").value(20));
+
+        for (UUID id : List.of(older, newer)) {
+            mockMvc.perform(post("/api/admin/delivery-days/{date}/packages/{id}/return-completed", SERVICE_DATE, id)
+                            .with(admin()).contentType(MediaType.APPLICATION_JSON).content("{\"version\":2}"))
+                    .andExpect(status().isOk());
+        }
+        // Do not depend on the precision of the database or operating-system clock.
+        jdbcTemplate.update("UPDATE delivery_package SET return_completed_at = ? WHERE id = ?",
+                java.sql.Timestamp.from(java.time.Instant.parse("2020-01-01T00:00:00Z")), older);
+        mockMvc.perform(get(history).with(admin()).param("size", "1"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.items[0].package.packageId").value(newer.toString()))
+                .andExpect(jsonPath("$.items[0].package.returnCompletedAt").exists())
+                .andExpect(jsonPath("$.totalElements").value(2)).andExpect(jsonPath("$.totalPages").value(2));
+        mockMvc.perform(get(history).with(admin()).param("page", "1").param("size", "1"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.page").value(1))
+                .andExpect(jsonPath("$.items[0].package.packageId").value(older.toString()));
+        mockMvc.perform(get(history).with(admin()).param("page", "2").param("size", "1"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty())
+                .andExpect(jsonPath("$.totalElements").value(2));
+        mockMvc.perform(get(history).with(admin()).param("query", "  ANALAKELY 2  ").param("size", "50"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(1))
+                .andExpect(jsonPath("$.items[0].package.packageId").value(newer.toString()));
+        mockMvc.perform(get(history).with(admin()).param("query", "LIVREUR RÉEL").param("size", "100"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(2));
+        mockMvc.perform(get(history).with(admin()).param("query", "%"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(0));
+
+        updateOutcome(newer, "CANCELLED", null, 3);
+        mockMvc.perform(get(history).with(admin())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(1))
+                .andExpect(jsonPath("$.items[0].package.packageId").value(older.toString()));
     }
 
     @Test

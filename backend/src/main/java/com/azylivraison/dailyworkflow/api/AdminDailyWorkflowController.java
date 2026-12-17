@@ -47,8 +47,16 @@ public class AdminDailyWorkflowController {
     }
 
     @GetMapping("/delivery-packages/returns")
-    public List<PendingReturnResponse> pendingReturns(@RequestParam(required = false) String query) {
-        return service.pendingReturns(query).stream().map(PendingReturnResponse::from).toList();
+    public List<SellerReturnResponse> pendingReturns(@RequestParam(required = false) String query) {
+        return service.pendingReturns(query).stream().map(SellerReturnResponse::from).toList();
+    }
+
+    @GetMapping("/delivery-packages/returns/history")
+    public ReturnHistoryResponse returnHistory(
+            @RequestParam(required = false) String query,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size) {
+        return ReturnHistoryResponse.from(service.returnHistory(query, page, size), page, size);
     }
 
     @PostMapping("/delivery-packages/{packageId}/cancel")

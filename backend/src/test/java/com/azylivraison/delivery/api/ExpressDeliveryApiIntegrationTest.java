@@ -383,6 +383,13 @@ class ExpressDeliveryApiIntegrationTest {
                 .andExpect(jsonPath("$.packages[0].returnCompletedAt").exists());
         mockMvc.perform(get("/api/admin/delivery-packages/returns").with(admin()))
                 .andExpect(status().isOk()).andExpect(jsonPath("$").isEmpty());
+        mockMvc.perform(get("/api/admin/delivery-packages/returns/history")
+                        .with(admin()).param("query", "destinataire absent"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(1))
+                .andExpect(jsonPath("$.items[0].serviceDate").value(serviceDate))
+                .andExpect(jsonPath("$.items[0].package.packageId").value(packageId))
+                .andExpect(jsonPath("$.items[0].package.requestKind").value("EXPRESS"))
+                .andExpect(jsonPath("$.items[0].package.returnCompletedAt").exists());
     }
 
     @Test

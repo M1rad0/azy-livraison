@@ -15,8 +15,9 @@ import com.azylivraison.dailyworkflow.repository.DailyWorkflowRepository.CarryFo
 import com.azylivraison.dailyworkflow.repository.DailyWorkflowRepository.CourierSnapshot;
 import com.azylivraison.dailyworkflow.repository.DailyWorkflowRepository.DeliveryFeeRecord;
 import com.azylivraison.dailyworkflow.repository.DailyWorkflowRepository.PackageForUpdate;
-import com.azylivraison.dailyworkflow.repository.DailyWorkflowRepository.PendingReturn;
 import com.azylivraison.dailyworkflow.repository.DailyWorkflowRepository.PostponedPackage;
+import com.azylivraison.dailyworkflow.repository.DailyWorkflowRepository.ReturnHistory;
+import com.azylivraison.dailyworkflow.repository.DailyWorkflowRepository.SellerReturn;
 import com.azylivraison.dailyworkflow.repository.DailyWorkflowRepository.SettingsSnapshot;
 import com.azylivraison.delivery.domain.ConfirmedLocation;
 import com.azylivraison.delivery.domain.DeliveryPackageOutcome;
@@ -75,8 +76,20 @@ public class DailyWorkflowService {
     }
 
     @Transactional(readOnly = true)
-    public List<PendingReturn> pendingReturns(String query) {
+    public List<SellerReturn> pendingReturns(String query) {
         return repository.findPendingReturns(query);
+    }
+
+    @Transactional(readOnly = true)
+    public ReturnHistory returnHistory(String query, int page, int size) {
+        if (page < 0) throw new DailyWorkflowInputException("Le numéro de page doit être positif ou nul.");
+        if (size < 1 || size > 100) {
+            throw new DailyWorkflowInputException("Une page doit contenir entre 1 et 100 éléments.");
+        }
+        if (query != null && query.trim().length() > 200) {
+            throw new DailyWorkflowInputException("La recherche ne doit pas dépasser 200 caractères.");
+        }
+        return repository.findReturnHistory(query, page, size);
     }
 
     @Transactional

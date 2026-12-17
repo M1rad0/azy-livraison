@@ -8,9 +8,12 @@ import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 import com.azylivraison.dailyworkflow.domain.DailyPackageRecord;
 import com.azylivraison.dailyworkflow.domain.DeliveryFeeMode;
@@ -197,18 +200,54 @@ public class DailyWorkflowRepository {
                 .toList();
     }
 
-    public List<PendingReturn> findPendingReturns(String query) {
+    public List<SellerReturn> findPendingReturns(String query) {
         String normalizedQuery = normalizeFollowUpQuery(query);
         // Physical hand-back can be recorded immediately, including after a client or day closes.
         return jdbcTemplate.query(SELECT_FOLLOW_UP_PACKAGES + """
                   AND p.final_outcome = 'RETURN_TO_SENDER'
                   AND p.return_completed_at IS NULL
-                """ + FOLLOW_UP_ORDER, (resultSet, rowNumber) -> new PendingReturn(
-                        resultSet.getObject("source_service_date", LocalDate.class),
-                        mapDailyPackage(resultSet, rowNumber)))
+                """ + FOLLOW_UP_ORDER, this::mapSellerReturn)
                 .stream()
                 .filter(item -> matchesFollowUpQuery(item.deliveryPackage(), normalizedQuery))
                 .toList();
+    }
+
+    private SellerReturn mapSellerReturn(ResultSet resultSet, int rowNumber) throws SQLException {
+        return new SellerReturn(resultSet.getObject("source_service_date", LocalDate.class),
+                mapDailyPackage(resultSet, rowNumber));
+    }
+
+    // Use the same resolved seller/courier names as the pending list, including closed-day snapshots.
+    private static final List<String> HISTORY_SEARCH_FIELDS = List.of(
+            "owner_display_name", "owner_phone", "recipient_name", "contact", "pickup_contact",
+            "pickup_label", "pickup_query", "destination_label", "destination_query", "outcome_note",
+            "COALESCE(actual_delivery_courier_name, distributor_courier_name)", "actual_delivery_courier_contact");
+    private static final String HISTORY_SEARCH = HISTORY_SEARCH_FIELDS.stream()
+            .map(field -> "LOWER(" + field + ") LIKE ? ESCAPE '!'")
+            .collect(Collectors.joining(" OR ", " WHERE (", ")"));
+
+    public ReturnHistory findReturnHistory(String query, int page, int size) {
+        String source = " FROM (" + SELECT_FOLLOW_UP_PACKAGES + """
+                  AND p.final_outcome = 'RETURN_TO_SENDER'
+                  AND p.return_completed_at IS NOT NULL
+                ) completed_returns
+                """;
+        List<Object> parameters = new ArrayList<>();
+        String normalized = normalizeFollowUpQuery(query);
+        if (normalized != null) {
+            source += HISTORY_SEARCH;
+            String pattern = "%" + normalized.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%";
+            parameters.addAll(Collections.nCopies(HISTORY_SEARCH_FIELDS.size(), pattern));
+        }
+        long count = jdbcTemplate.queryForObject("SELECT COUNT(*)" + source, Long.class, parameters.toArray());
+        long offset = (long) page * size;
+        if (offset >= count) return new ReturnHistory(List.of(), count);
+        parameters.add(size);
+        parameters.add(offset);
+        List<SellerReturn> items = jdbcTemplate.query("SELECT *" + source
+                        + " ORDER BY return_completed_at DESC, package_id DESC LIMIT ? OFFSET ?",
+                this::mapSellerReturn, parameters.toArray());
+        return new ReturnHistory(items, count);
     }
 
     private PostponedPackage withSuggestedHolder(PostponedPackage item) {
@@ -932,7 +971,10 @@ public class DailyWorkflowRepository {
             UUID suggestedHolderCourierId, String suggestedHolderCourierName) {
     }
 
-    public record PendingReturn(LocalDate serviceDate, DailyPackageRecord deliveryPackage) {
+    public record SellerReturn(LocalDate serviceDate, DailyPackageRecord deliveryPackage) {
+    }
+
+    public record ReturnHistory(List<SellerReturn> items, long totalElements) {
     }
 
     public record CourierSnapshot(UUID courierId, String name, String contact, String vehicleType) {

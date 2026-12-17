@@ -1464,6 +1464,9 @@
 .admin-postponed-package small { display: flex; align-items: center; gap: .3rem; }
 .admin-postponed-package small svg { width: .75rem; height: .75rem; }
 .admin-postponed-package strong, .admin-postponed-package em { white-space: normal; overflow-wrap: anywhere; }
+.admin-returns-tabs { width: min(100%, 20rem); margin-bottom: 1rem; }
+.admin-returns-tabs button.is-active svg, .admin-return-confirmation small svg { color: var(--admin-orange); }
+.admin-day-workspace > .finance-list-pagination { margin: 0; padding: .8rem; background: #fff; }
 
 .admin-client-closures { display: grid; gap: .75rem; margin-top: .8rem; padding: 1rem; background: #fff; border: 1px solid var(--admin-line); border-radius: 1rem; }
 .admin-client-closures > header { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; }

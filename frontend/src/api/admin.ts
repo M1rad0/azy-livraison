@@ -1366,6 +1366,22 @@ export function listPendingReturns(accessToken: string, query = '', signal?: Abo
   return adminRequest<DatedOperationPackage[]>(`delivery-packages/returns${suffix}`, accessToken, { signal })
 }
 
+export function listReturnHistory(
+  accessToken: string,
+  { page, size, q }: { page: number; size: number; q: string },
+  signal?: AbortSignal,
+) {
+  const params = new URLSearchParams({ page: String(page), size: String(size) })
+  if (q.trim()) params.set('query', q.trim())
+  return adminRequest<{
+    items: DatedOperationPackage[]
+    totalElements: number
+    page: number
+    size: number
+    totalPages: number
+  }>(`delivery-packages/returns/history?${params}`, accessToken, { signal })
+}
+
 export function closeDeliveryDay(serviceDate: string, version: number, accessToken: string) {
   return adminRequest<DailyOperation>(
     `delivery-days/${encodeURIComponent(serviceDate)}/close`,
