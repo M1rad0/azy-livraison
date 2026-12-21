@@ -13,22 +13,20 @@ import {
   DailyCapacityExceededError,
   createDeliveryRequest,
   type ClientDefaultPickup,
-  type ClientLocation,
   type DeliveryRequestKind,
   type DeliveryRequestRecord,
 } from '../api/client'
 import type { Location } from '../api/csvImports'
 import { formatOneHourWindow } from '../deliveryWindows'
 import { MAX_CLIENT_PACKAGES } from '../clientPackageCsv'
-import { isValidPhoneNumber, normalizePhoneNumber, PHONE_NUMBER_ERROR } from '../phone'
+import { isValidPhoneNumber, PHONE_NUMBER_ERROR } from '../phone'
 import {
   ClientPackageDialog,
   emptyClientPackage,
-  packageWindowInput,
   packageDeliveryFee,
-  packageManualFeeInput,
   type ClientPackageDraft,
 } from './ClientPackageDialog'
+import { locationConfirmed, packageCreationInput, pickupInput } from './clientPackageInput'
 import { LocationPicker } from './LocationPicker'
 import { ClientPackageCsvImport } from './ClientPackageCsvImport'
 import { PickupDetailsFields, type PickupDetailsDraft } from './PickupDetailsFields'
@@ -66,19 +64,6 @@ function pickupLocation(defaultPickup: ClientDefaultPickup | null): Location {
     destinationQuery: defaultPickup.destinationQuery,
     latitude: defaultPickup.latitude,
     longitude: defaultPickup.longitude,
-  }
-}
-
-function locationConfirmed(location: Location): boolean {
-  return Number.isFinite(location.latitude) && Number.isFinite(location.longitude)
-}
-
-function apiLocation(location: Location, fallbackLabel: string): ClientLocation {
-  return {
-    label: location.label?.trim() || location.destinationQuery?.trim() || fallbackLabel,
-    query: location.destinationQuery?.trim() || undefined,
-    latitude: location.latitude as number,
-    longitude: location.longitude as number,
   }
 }
 
@@ -194,24 +179,9 @@ export function ClientDeliveryRequestForm({
       const created = await (createRequest ?? ((input) => createDeliveryRequest(input, accessToken)))({
         requestedDate,
         requestKind,
-        pickup: apiLocation(pickup, 'Point de retrait'),
-        pickupTime: pickupDetails.pickupTime || undefined,
-        pickupContact: pickupDetails.pickupContact.trim() ? normalizePhoneNumber(pickupDetails.pickupContact) : undefined,
-        pickupNote: pickupDetails.pickupNote.trim() || undefined,
+        ...pickupInput(pickup, pickupDetails),
         saveAsDefaultPickup,
-        packages: packages.map((item, index) => ({
-          recipientName: item.recipientName,
-          faritra: item.faritra,
-          destination: apiLocation(item.destination, `Livraison ${index + 1}`),
-          contact: normalizePhoneNumber(item.contact),
-          amountToCollectAriary: Number(item.amountToCollectAriary),
-          mobileMoneyPaid: item.mobileMoneyPaid,
-          collectDeliveryFeeFromSeller: item.collectDeliveryFeeFromSeller ?? false,
-          deliveryComment: item.deliveryComment?.trim() || undefined,
-          ...(clientAccountId ? packageManualFeeInput(item) : {}),
-          ...(item.weightKg ? { weightKg: Number(item.weightKg) } : {}),
-          ...packageWindowInput(item),
-        })),
+        packages: packages.map((item, index) => packageCreationInput(item, index + 1, Boolean(clientAccountId))),
       })
       onCreated(created, saveAsDefaultPickup)
     } catch (submitError) {

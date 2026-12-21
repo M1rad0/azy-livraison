@@ -282,6 +282,11 @@ export interface CreateDeliveryRequestInput {
   packages: CreateDeliveryPackageInput[]
 }
 
+export type MoveDeliveryPackageInput = { expectedVersion: number } & (
+  | { targetRequestId: string; targetRequestVersion: number }
+  | Pick<CreateDeliveryRequestInput, 'pickup' | 'pickupTime' | 'pickupContact' | 'pickupNote'>
+)
+
 interface ApiErrorPayload {
   code?: string
   message?: string
@@ -403,6 +408,22 @@ export function updateClientPayoutDestinations(
 
 export function listDeliveryRequests(accessToken: string): Promise<DeliveryRequestRecord[]> {
   return clientRequest<DeliveryRequestRecord[]>('delivery-requests', accessToken)
+}
+
+export function listPackageMoveTargets(requestId: string, accessToken: string, signal: AbortSignal) {
+  return clientRequest<DeliveryRequestRecord[]>(`delivery-requests/${encodeURIComponent(requestId)}/move-targets`, accessToken, { signal })
+}
+
+export function moveDeliveryPackage(packageId: string, input: MoveDeliveryPackageInput, accessToken: string) {
+  return clientRequest<DeliveryRequestRecord>(`delivery-packages/${encodeURIComponent(packageId)}/move`, accessToken, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
+  })
+}
+
+export function addDeliveryPackage(requestId: string, expectedVersion: number, packageInput: CreateDeliveryPackageInput, accessToken: string) {
+  return clientRequest<DeliveryRequestRecord>(`delivery-requests/${encodeURIComponent(requestId)}/packages`, accessToken, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ expectedVersion, packageInput }),
+  })
 }
 
 export function createDeliveryRequest(

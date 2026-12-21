@@ -60,6 +60,11 @@ Les colis acceptent un créneau libre début/fin, sans durée imposée d'une heu
 
 Le client propriétaire et l'administrateur peuvent modifier les champs d'un colis ou le **reprogrammer avant validation du dispatch** (avant confirmation pour un express). L'API applique ce verrou, et pas seulement l'affichage des boutons. Un changement de destination, poids ou créneau recalcule le tarif automatique mais conserve un éventuel écrasement administratif ; une correction de contact seule ne réévalue pas le tarif historique. La reprogrammation crée une demande normale et un colis liés, conserve le retrait, le tarif et la priorité, libère la place d'origine et contrôle le quota de la date cible. Le brouillon de dispatch éventuel est resynchronisé, ses affectations encore valides conservées et sa version avancée ; un éditeur périmé doit le recharger. Après dispatch, le report continue à passer par le compte rendu habituel.
 
+Sur une demande **normale** du jour ou à venir, tant que le dispatch n'est pas validé, le client et l'administrateur disposent de deux actions :
+
+- **Déplacer** : rattacher un colis à une autre demande du même vendeur et du même jour, ou définir un nouveau retrait pour lui seul. L'ancien retrait reste inchangé pour les autres colis. La demande d'origine disparaît de la liste si elle devient vide. L'identité du colis, son tarif, sa priorité, son éventuel détenteur et sa place dans le quota sont conservés, même à capacité maximale. Pour changer la date, utiliser **Reprogrammer**.
+- **Ajouter un colis** : conserver le retrait et les consignes de la demande, appliquer la grille du vendeur et vérifier le quota journalier. Seul l'administrateur peut fixer un tarif manuel. Un brouillon de dispatch en cours est actualisé dans la même transaction.
+
 ### Capacité journalière stricte
 
 La limite journalière correspond actuellement à un **nombre de colis**, pas à un nombre de demandes ni à un poids total. Lors de la création, le backend compare les colis déjà en attente pour la date, la limite configurée et les nouveaux colis.
@@ -106,7 +111,7 @@ Les colis sont initialement proposés à la livraison chez leur collecteur ; l'a
 
 Dans le briefing textuel français ou gasy, chaque colis de la **liste finale des livraisons** indique le coût du colis, les frais et le total livraison incluse. Le total enregistré inclut déjà les frais : le coût est sa différence avec le tarif final, sans double addition. Un ancien instantané sans frais connus affiche ces montants comme indisponibles plutôt que de les inventer. Les récupérations et échanges restent concis, sans cette ventilation financière.
 
-Un seul brouillon ou plan actif est autorisé par date. Le brouillon est enregistré dans PostgreSQL, avec sauvegarde automatique, version et snapshots des entrées. Sa création ferme les admissions normales et les annulations de colis de cette date ; les expresses restent indépendantes. L'abandon du brouillon rouvre les admissions. La validation exige un collecteur pour chaque retrait et un livreur pour chaque colis, sans doublon. Elle est atomique et idempotente et alimente les tables existantes pour les comptes rendus et rapports. Un plan manuel validé peut être rouvert dans l'éditeur tant qu'aucun résultat de livraison n'est renseigné ; l'ancienne version reste historisée.
+Un seul brouillon ou plan actif est autorisé par date. Le brouillon est enregistré dans PostgreSQL, avec sauvegarde automatique, version et snapshots des entrées. Sa création ferme les nouvelles demandes normales et les annulations de colis de cette date ; les expresses restent indépendantes. L'abandon du brouillon ou l'annulation d'un dispatch validé rouvre les admissions pour les clients et les administrateurs, dans la limite du quota et des clôtures vendeur. Une régénération garde la journée réservée pendant le remplacement. La validation exige un collecteur pour chaque retrait et un livreur pour chaque colis, sans doublon. Elle est atomique et idempotente et alimente les tables existantes pour les comptes rendus et rapports. Un plan manuel validé peut être rouvert dans l'éditeur tant qu'aucun résultat de livraison n'est renseigné ; l'ancienne version reste historisée.
 
 L'onglet **Briefing**, situé après Dispatch, reprend la répartition validée de la date choisie, dans l'ordre **Récupérations → Échanges → Colis à livrer**. La vue d'ensemble regroupe les missions par livreur, sans bouton de génération de texte. La vue **Par livreur** garde la recherche et permet aussi de parcourir les livreurs par ordre alphabétique avec deux flèches, désactivées aux extrémités ; elle conserve les ordres de passage enregistrés. L'aperçu de vérification avant validation réutilise la même présentation, sans génération de message.
 
@@ -668,6 +673,9 @@ L'application propose une inscription publique réservée aux clients et une aut
 | `GET` | `/api/client/delivery-requests/{id}` | Lire une de ses demandes |
 | `POST` | `/api/client/delivery-requests` | Créer une demande persistante ; refus atomique si le quota est dépassé |
 | `POST` | `/api/client/delivery-packages/{id}/cancel` | Annuler l'un de ses colis encore en attente |
+| `GET` | `/api/{client ou admin}/delivery-requests/{id}/move-targets` | Autres demandes normales modifiables du même vendeur à la même date |
+| `POST` | `/api/{client ou admin}/delivery-packages/{id}/move` | Déplacer le colis : `expectedVersion` et soit `targetRequestId` + `targetRequestVersion`, soit `pickup` et les consignes de retrait facultatives |
+| `POST` | `/api/{client ou admin}/delivery-requests/{id}/packages` | Ajouter un colis : `expectedVersion` de la demande et `packageInput` |
 | `GET` | `/api/admin/delivery-requests?date=&status=` | Filtrer toutes les demandes |
 | `GET` | `/api/admin/queue?date=YYYY-MM-DD` | Lire la file encore en attente de cette date, avec les compteurs opérationnels |
 | `POST` | `/api/admin/delivery-packages/{id}/cancel` | Annuler un colis encore en attente |
@@ -775,6 +783,7 @@ Flyway applique automatiquement les migrations au démarrage, dans l'ordre :
 | `V21__add_pricing_periods_and_keyword_rules.sql` | suppléments Matin/Soir et règles de remplacement tarifaire par mot-clé |
 | `V22__persist_delivery_time_windows.sql` | fin réelle et préférence horaire des colis et des snapshots de dispatch ; reprise des anciens créneaux à +1 h |
 | `V35__separate_parcel_follow_up_from_closed_results.sql` | suivi opérationnel, détenteur et confirmation de remise distincts du résultat clôturé ; colonnes facultatives sans réécriture de l'historique |
+| `V36__reopen_admissions_after_cancelled_dispatch.sql` | réouverture des dates actuelles ou futures bloquées après une annulation, sans plan ni réservation active |
 
 Ne renommez et ne modifiez pas une migration déjà appliquée sur une base partagée : tout changement ultérieur doit utiliser une nouvelle version Flyway. Le passage de `V3` à `V4` attribue le rôle `ADMIN` aux comptes déjà présents afin de préserver l'accès au back-office.
 

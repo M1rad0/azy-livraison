@@ -9,12 +9,14 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
+import com.azylivraison.delivery.api.AddDeliveryPackageRequest;
 import com.azylivraison.delivery.api.AdminQueueResponse;
 import com.azylivraison.delivery.api.AdminQueueStatsResponse;
 import com.azylivraison.delivery.api.ConfirmedLocationRequest;
 import com.azylivraison.delivery.api.CreateDeliveryPackageRequest;
 import com.azylivraison.delivery.api.CreateDeliveryRequest;
 import com.azylivraison.delivery.api.DeliveryRequestResponse;
+import com.azylivraison.delivery.api.MoveDeliveryPackageRequest;
 import com.azylivraison.delivery.api.UpdateDeliveryPackageRequest;
 import com.azylivraison.delivery.api.RescheduleDeliveryPackageRequest;
 import com.azylivraison.delivery.domain.ConfirmedLocation;
@@ -229,6 +231,116 @@ public class DeliveryRequestService {
                         remaining,
                         counts.pendingPackageCount() > settings.dailyPackageLimit()),
                 requests);
+    }
+
+    @Transactional(readOnly = true)
+    public List<DeliveryRequestResponse> moveTargets(UUID requestId, UUID ownerAccountId) {
+        StoredDeliveryRequest source = (ownerAccountId == null
+                ? repository.findById(requestId) : repository.findByIdAndOwner(requestId, ownerAccountId))
+                .orElseThrow(() -> new DeliveryRequestNotFoundException(requestId));
+        requirePendingRequest(source);
+        return repository.findMoveTargets(source).stream()
+                .filter(this::editableNormalRequest)
+                .filter(request -> request.packages().size() < 500)
+                .map(DeliveryRequestResponse::from)
+                .toList();
+    }
+
+    @Transactional
+    public DeliveryRequestResponse addPackage(UUID requestId, UUID ownerAccountId, UUID actorId,
+            AddDeliveryPackageRequest input) {
+        OperationalSettingsSnapshot settings = repository.lockOperationalSettings();
+        StoredDeliveryRequest target = repository.lockVisibleRequest(requestId, ownerAccountId)
+                .orElseThrow(() -> new DeliveryRequestNotFoundException(requestId));
+        clientClosures.assertClientOpenForMutation(target.requestedDate(), target.ownerAccountId());
+        requireDestination(target, input.expectedVersion());
+        CreateDeliveryPackageRequest item = input.packageInput();
+        validateManualFee(item, ownerAccountId == null);
+        validateDesiredDeliveryTimes(List.of(item), false);
+        int current = repository.countAllocatedPackages(target.requestedDate());
+        if (current >= settings.dailyPackageLimit()) {
+            throw new DailyCapacityExceededException(target.requestedDate(), settings.dailyPackageLimit(), current, 1,
+                    Math.addExact(current, 1));
+        }
+        Instant now = Instant.now();
+        AdvancedPricingPolicy policy = item.manualDeliveryFeeAriary() == null
+                ? pricingService.effectivePolicy(target.ownerAccountId(), DeliveryRequestKind.NORMAL) : null;
+        StoredDeliveryPackage parcel = toPackage(requestId, repository.nextPackageSequence(requestId), item,
+                policy, settings.defaultPackageWeightKg(), actorId, now);
+        repository.appendPackage(parcel, actorId, now);
+        if (parcel.deliveryFeeOverriddenAt() != null) {
+            repository.recordManualDeliveryFeeChange(null, parcel, actorId, now);
+        }
+        return refreshPendingRequest(requestId, target.requestedDate(), actorId);
+    }
+
+    @Transactional
+    public DeliveryRequestResponse movePackage(UUID packageId, UUID ownerAccountId, UUID actorId,
+            MoveDeliveryPackageRequest input) {
+        OperationalSettingsSnapshot settings = repository.lockOperationalSettings();
+        StoredDeliveryRequest source = mutableRequest(packageId, ownerAccountId, input.expectedVersion());
+        requirePendingRequest(source);
+        StoredDeliveryPackage parcel = packageIn(source, packageId);
+        boolean newRequest = input.targetRequestId() == null;
+        UUID targetId;
+        Instant now = Instant.now();
+        if (newRequest) {
+            if (input.pickup() == null || input.targetRequestVersion() != null) {
+                throw new InvalidDeliveryRequestException("Indiquez le point de retrait de la nouvelle demande.");
+            }
+            // This parcel already occupies a slot. Creating a new pickup must not reserve a second one.
+            int allocated = repository.countAllocatedPackages(source.requestedDate());
+            targetId = UUID.randomUUID();
+            StoredDeliveryRequest target = new StoredDeliveryRequest(
+                    targetId, source.ownerAccountId(), null, null, DeliveryRequestKind.NORMAL, null, actorId,
+                    source.requestedDate(), location(input.pickup()), settings.dailyPackageLimit(),
+                    allocated - 1, 1, allocated, false, false, DeliveryRequestStatus.PENDING, 0, now, now,
+                    List.of(), input.pickupTime(), normalizeNullable(input.pickupContact()), normalizeNullable(input.pickupNote()));
+            repository.insertRequestHeader(target, actorId);
+        } else {
+            targetId = input.targetRequestId();
+            if (targetId.equals(source.id()) || input.targetRequestVersion() == null || input.pickup() != null
+                    || input.pickupTime() != null || input.pickupContact() != null || input.pickupNote() != null) {
+                throw new InvalidDeliveryRequestException("Choisissez une autre demande sans modifier son retrait.");
+            }
+            // Even administrators cannot move a seller's parcel to another seller's account.
+            StoredDeliveryRequest target = repository.lockVisibleRequest(targetId, source.ownerAccountId())
+                    .orElseThrow(() -> new DeliveryRequestNotFoundException(targetId));
+            if (!target.requestedDate().equals(source.requestedDate())) {
+                throw new InvalidDeliveryRequestException("Choisissez une demande de la même journée.");
+            }
+            requireDestination(target, input.targetRequestVersion());
+        }
+        repository.movePackage(parcel, targetId, newRequest, actorId, now);
+        return refreshPendingRequest(targetId, source.requestedDate(), actorId);
+    }
+
+    private boolean editableNormalRequest(StoredDeliveryRequest request) {
+        return request.requestKind() == DeliveryRequestKind.NORMAL && request.status() == DeliveryRequestStatus.PENDING
+                && !request.packages().isEmpty() && request.packages().stream().allMatch(StoredDeliveryPackage::canEdit);
+    }
+
+    private void requirePendingRequest(StoredDeliveryRequest request) {
+        if (!editableNormalRequest(request) || request.requestedDate().isBefore(LocalDate.now(ACTIVITY_ZONE))
+                || !repository.isDateAvailableForReschedule(request.requestedDate())) {
+            throw new DeliveryPackageConflictException("Cette demande ne peut plus recevoir ou déplacer de colis.");
+        }
+    }
+
+    private void requireDestination(StoredDeliveryRequest target, long expectedVersion) {
+        requirePendingRequest(target);
+        if (target.version() != expectedVersion) {
+            throw new DeliveryPackageConflictException("La demande a changé entre-temps. Actualisez la liste.");
+        }
+        if (target.packages().size() >= 500) {
+            throw new DeliveryPackageConflictException("Une demande ne peut pas contenir plus de 500 colis.");
+        }
+    }
+
+    private DeliveryRequestResponse refreshPendingRequest(UUID requestId, LocalDate date, UUID actorId) {
+        manualDispatch.synchronizePendingPackages(date, actorId);
+        return repository.findById(requestId).map(DeliveryRequestResponse::from)
+                .orElseThrow(() -> new DeliveryRequestNotFoundException(requestId));
     }
 
     @Transactional

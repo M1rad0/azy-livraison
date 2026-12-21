@@ -243,7 +243,7 @@ function ManualPlanResult({ plan, accessToken, onEdited, onChanged, onOpenPayout
     finally { setBusy(false) }
   }
   async function cancel() {
-    if (!window.confirm('Annuler ce dispatch et remettre les colis en attente ?')) return
+    if (!window.confirm('Annuler ce dispatch ? Les colis repasseront en attente. De nouvelles demandes seront possibles dans la limite des places restantes.')) return
     setBusy(true); setMessage(undefined)
     try { onChanged(await cancelDispatchPlan(plan.plan.id, plan.plan.version ?? 0, 'Annulation du dispatch manuel', accessToken)) }
     catch (error) { setMessage(errorMessage(error)) }

@@ -69,7 +69,7 @@ public class DispatchPlanControlService {
             UUID actorAccountId) {
         String normalizedReason = requireReason(reason);
         return Objects.requireNonNull(transactionTemplate.execute(status -> {
-            cancelInternal(planId, expectedVersion, normalizedReason, actorAccountId);
+            cancelInternal(planId, expectedVersion, normalizedReason, actorAccountId, true);
             return createService.get(planId);
         }));
     }
@@ -103,8 +103,10 @@ public class DispatchPlanControlService {
             }
         } else if (current.status() == DispatchStatus.READY
                 || current.status() == DispatchStatus.READY_WITH_WARNINGS) {
+            // The old plan and its replacement are committed separately. Keep admissions
+            // reserved between them, unlike an explicit cancellation by the administrator.
             cohort = Objects.requireNonNull(transactionTemplate.execute(status ->
-                    cancelInternal(planId, expectedVersion, normalizedReason, actorAccountId)));
+                    cancelInternal(planId, expectedVersion, normalizedReason, actorAccountId, false)));
         } else if (current.status() == DispatchStatus.CANCELLED) {
             if (current.version() != expectedVersion) {
                 throw new DispatchConflictException("Le plan a été modifié entre-temps. Rechargez-le.");
@@ -177,7 +179,8 @@ public class DispatchPlanControlService {
             UUID planId,
             long expectedVersion,
             String reason,
-            UUID actorAccountId) {
+            UUID actorAccountId,
+            boolean reopenAdmissions) {
         DispatchPlanRecord plan = repository.findByIdForUpdate(planId)
                 .orElseThrow(DispatchNotFoundException::new);
         if (plan.version() != expectedVersion) {
@@ -200,7 +203,7 @@ public class DispatchPlanControlService {
         if (cohort.size() != plan.selectedPackageCount()) {
             throw new IllegalStateException("La cohorte enregistrée du plan est incomplète.");
         }
-        repository.cancelActivePlan(plan, actorAccountId, reason, Instant.now());
+        repository.cancelActivePlan(plan, actorAccountId, reason, Instant.now(), reopenAdmissions);
         return cohort;
     }
 

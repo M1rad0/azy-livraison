@@ -22,6 +22,7 @@ import com.azylivraison.delivery.domain.PackageWeightSource;
 import com.azylivraison.delivery.domain.StoredDeliveryPackage;
 import com.azylivraison.delivery.domain.StoredDeliveryRequest;
 import com.azylivraison.delivery.domain.DeliveryTimePreference;
+import com.azylivraison.delivery.service.DeliveryPackageConflictException;
 import com.azylivraison.pricing.domain.DeliveryPricingSnapshot;
 import com.azylivraison.pricing.domain.PricingDistanceMode;
 
@@ -82,6 +83,34 @@ public class DeliveryRequestRepository {
                 WHERE id = ? AND cancelled_before_processing_at IS NULL
                 """, (rs, row) -> rs.getObject(1, UUID.class), packageId)
                 .stream().findFirst().flatMap(this::findById);
+    }
+
+    public Optional<StoredDeliveryRequest> lockVisibleRequest(UUID id, UUID ownerAccountId) {
+        return jdbcTemplate.query("""
+                SELECT id FROM delivery_request
+                WHERE id = ? AND cancelled_before_processing_at IS NULL
+                """ + (ownerAccountId == null ? "" : " AND owner_account_id = ?") + " FOR UPDATE",
+                (rs, row) -> rs.getObject(1, UUID.class),
+                ownerAccountId == null ? new Object[]{id} : new Object[]{id, ownerAccountId})
+                .stream().findFirst().flatMap(this::findById);
+    }
+
+    public List<StoredDeliveryRequest> findMoveTargets(StoredDeliveryRequest source) {
+        return withPackages(jdbcTemplate.query(REQUEST_SELECT + """
+                WHERE dr.owner_account_id = ? AND dr.requested_date = ? AND dr.id <> ?
+                  AND dr.request_kind = 'NORMAL' AND dr.status = 'PENDING'
+                  AND dr.cancelled_before_processing_at IS NULL
+                ORDER BY dr.pickup_label, dr.created_at, dr.id
+                """, this::mapRequestWithoutPackages, source.ownerAccountId(),
+                Date.valueOf(source.requestedDate()), source.id()));
+    }
+
+    // Cancelled rows still occupy their sequence number. The caller holds the request lock.
+    public int nextPackageSequence(UUID requestId) {
+        return jdbcTemplate.queryForObject("""
+                SELECT COALESCE(MAX(sequence_number), 0) + 1
+                FROM delivery_package WHERE delivery_request_id = ?
+                """, Integer.class, requestId);
     }
 
     /** A draft may keep admissions reserved, but is not a validated daily dispatch. */
@@ -188,20 +217,54 @@ public class DeliveryRequestRepository {
                     cancelled_before_processing_by_account_id = ?, version = version + 1, updated_at = ?
                 WHERE id = ? AND version = ? AND cancelled_before_processing_at IS NULL
                 """, timestamp(now), actorId, timestamp(now), source.id(), source.version());
-        jdbcTemplate.update("UPDATE delivery_request SET version = version + 1, updated_at = ? WHERE id = ?",
-                timestamp(now), source.deliveryRequestId());
-        jdbcTemplate.update("""
-                UPDATE delivery_request SET cancelled_before_processing_at = ?,
-                    cancelled_before_processing_by_account_id = ?
-                WHERE id = ? AND NOT EXISTS (SELECT 1 FROM delivery_package dp
-                    WHERE dp.delivery_request_id = delivery_request.id AND dp.cancelled_before_processing_at IS NULL)
-                """, timestamp(now), actorId, source.deliveryRequestId());
+        refreshSourceAfterRemoval(source.deliveryRequestId(), actorId, now);
         insertEvent(source.deliveryRequestId(), source.id(), "PACKAGE_RESCHEDULED_BEFORE_PROCESSING",
                 source.status().name(), source.status().name(), actorId,
                 "{\"targetRequestId\":\"" + targetRequestId + "\",\"targetPackageId\":\"" + targetPackageId
                         + "\",\"targetDate\":\"" + date + "\"}", now);
         insertEvent(targetRequestId, targetPackageId, "PACKAGE_RESCHEDULED_FROM",
                 null, "PENDING", actorId, "{\"sourcePackageId\":\"" + source.id() + "\"}", now);
+    }
+
+    private void refreshSourceAfterRemoval(UUID requestId, UUID actorId, Instant now) {
+        touchRequest(requestId, now);
+        jdbcTemplate.update("""
+                UPDATE delivery_request SET cancelled_before_processing_at = ?,
+                    cancelled_before_processing_by_account_id = ?
+                WHERE id = ? AND NOT EXISTS (SELECT 1 FROM delivery_package dp
+                    WHERE dp.delivery_request_id = delivery_request.id AND dp.cancelled_before_processing_at IS NULL)
+                """, timestamp(now), actorId, requestId);
+    }
+
+    private void touchRequest(UUID requestId, Instant now) {
+        jdbcTemplate.update("UPDATE delivery_request SET version = version + 1, updated_at = ? WHERE id = ?",
+                timestamp(now), requestId);
+    }
+
+    public void appendPackage(StoredDeliveryPackage parcel, UUID actorId, Instant now) {
+        insertPackage(parcel);
+        touchRequest(parcel.deliveryRequestId(), now);
+        insertEvent(parcel.deliveryRequestId(), parcel.id(), "PACKAGE_ADDED", null, "PENDING", actorId, "{}", now);
+    }
+
+    public void movePackage(StoredDeliveryPackage parcel, UUID targetId, boolean newRequest, UUID actorId, Instant now) {
+        // Keep the package identity, original priority, custody, pricing and report lineage intact.
+        int changed = jdbcTemplate.update("""
+                UPDATE delivery_package SET delivery_request_id = ?, sequence_number = ?,
+                    updated_at = ?, version = version + 1
+                WHERE id = ? AND delivery_request_id = ? AND version = ?
+                  AND status = 'PENDING' AND final_outcome IS NULL AND dispatch_plan_id IS NULL
+                  AND cancelled_before_processing_at IS NULL
+                """, targetId, nextPackageSequence(targetId), timestamp(now),
+                parcel.id(), parcel.deliveryRequestId(), parcel.version());
+        if (changed != 1) throw new DeliveryPackageConflictException(
+                "Ce colis a changé entre-temps. Actualisez la liste avant de le déplacer.");
+        refreshSourceAfterRemoval(parcel.deliveryRequestId(), actorId, now);
+        if (!newRequest) touchRequest(targetId, now);
+        insertEvent(parcel.deliveryRequestId(), parcel.id(), "PACKAGE_MOVED_OUT", "PENDING", "PENDING", actorId,
+                "{\"targetRequestId\":\"" + targetId + "\"}", now);
+        insertEvent(targetId, parcel.id(), "PACKAGE_MOVED_IN", "PENDING", "PENDING", actorId,
+                "{\"sourceRequestId\":\"" + parcel.deliveryRequestId() + "\"}", now);
     }
 
     public boolean isDateClosedForAdmissions(LocalDate date) {
@@ -235,6 +298,13 @@ public class DeliveryRequestRepository {
     }
 
     public void insert(StoredDeliveryRequest request, UUID actorAccountId) {
+        insertRequestHeader(request, actorAccountId);
+        for (StoredDeliveryPackage deliveryPackage : request.packages()) {
+            insertPackage(deliveryPackage);
+        }
+    }
+
+    public void insertRequestHeader(StoredDeliveryRequest request, UUID actorAccountId) {
         jdbcTemplate.update("""
                 INSERT INTO delivery_request (
                     id, owner_account_id, requested_date,
@@ -258,14 +328,11 @@ public class DeliveryRequestRepository {
                 request.status().name(), request.version(),
                 Timestamp.from(request.createdAt()), Timestamp.from(request.updatedAt()));
 
-        for (StoredDeliveryPackage deliveryPackage : request.packages()) {
-            insertPackage(deliveryPackage);
-        }
         jdbcTemplate.update("UPDATE delivery_request SET pickup_time = ?, pickup_contact = ?, pickup_note = ? WHERE id = ?",
                 request.pickupTime(), clean(request.pickupContact()), clean(request.pickupNote()), request.id());
         insertEvent(request.id(), null, "DELIVERY_REQUEST_CREATED", null,
                 request.status().name(), actorAccountId,
-                "{\"packageCount\":" + request.packages().size()
+                "{\"packageCount\":" + request.capacityRequestedSnapshot()
                         + ",\"capacityOverflowAccepted\":" + request.capacityOverflowAccepted() + "}",
                 request.createdAt());
     }

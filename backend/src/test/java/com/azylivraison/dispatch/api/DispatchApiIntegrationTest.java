@@ -413,7 +413,7 @@ class DispatchApiIntegrationTest {
     }
 
     @Test
-    void cancelsAnUntouchedPlanWithoutReopeningAdmissions() throws Exception {
+    void cancellingAnUntouchedPlanReopensAdmissions() throws Exception {
         MvcResult created = createReadyPlan("cancel-ready-plan");
         String planId = objectMapper.readTree(created.getResponse().getContentAsString())
                 .get("plan").get("id").asText();
@@ -440,9 +440,50 @@ class DispatchApiIntegrationTest {
                 SELECT status FROM delivery_operation_day WHERE service_date = '2026-08-24'
                 """, String.class)).isEqualTo("OPEN");
         org.assertj.core.api.Assertions.assertThat(jdbcTemplate.queryForObject("""
-                SELECT admissions_closed_at IS NOT NULL
+                SELECT admissions_closed_at IS NULL
                 FROM delivery_operation_day WHERE service_date = '2026-08-24'
                 """, Boolean.class)).isTrue();
+    }
+
+    @Test
+    void cancellingAManualDispatchLetsClientAndAdminSubmitNewRequestsForThatDateWithinQuota() throws Exception {
+        jdbcTemplate.update("UPDATE delivery_request SET requested_date = '2099-08-24' WHERE id = ?", REQUEST_ID);
+        jdbcTemplate.update("UPDATE operational_settings SET daily_package_limit = 3 WHERE id = 1");
+        String request = """
+                {"requestedDate":"2099-08-24",
+                 "pickup":{"label":"Boutique","latitude":-18.9089,"longitude":47.5212},
+                 "packages":[{"recipientName":"Soa","faritra":false,
+                   "destination":{"label":"Analakely","latitude":-18.9096,"longitude":47.5236},
+                   "contact":"0341111111","amountToCollectAriary":25000,"mobileMoneyPaid":false}]}
+                """;
+        ManualDispatchDraft draft = manualDraft("closed-before-cancellation", List.of(COURIER_ID), "2099-08-24");
+        ManualDispatchDraft saved = saveManual(draft,
+                List.of(new ManualDispatchDraft.Collection(draft.pickups().getFirst().id(), COURIER_ID, 0)),
+                List.of(new ManualDispatchDraft.Delivery(PACKAGE_ID, COURIER_ID, 0)));
+        var finalized = mockMvc.perform(post("/api/admin/manual-dispatch-drafts/{id}/finalize", saved.id())
+                        .with(admin()).contentType(MediaType.APPLICATION_JSON).content("{\"expectedVersion\":1}"))
+                .andExpect(status().isOk()).andReturn();
+        String planId = objectMapper.readTree(finalized.getResponse().getContentAsString()).path("plan").path("id").asText();
+        mockMvc.perform(post("/api/client/delivery-requests").with(client())
+                        .contentType(MediaType.APPLICATION_JSON).content(request))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("DELIVERY_DATE_CLOSED"));
+
+        mockMvc.perform(post("/api/admin/dispatch-plans/{id}/cancel", planId).with(admin())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"expectedVersion\":0,\"reason\":\"Nouveaux colis\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.plan.status").value("CANCELLED"));
+        mockMvc.perform(post("/api/client/delivery-requests").with(client())
+                        .contentType(MediaType.APPLICATION_JSON).content(request))
+                .andExpect(status().isCreated());
+        mockMvc.perform(post("/api/admin/clients/{id}/delivery-requests", CLIENT_ID).with(admin())
+                        .contentType(MediaType.APPLICATION_JSON).content(request))
+                .andExpect(status().isCreated());
+        mockMvc.perform(post("/api/client/delivery-requests").with(client())
+                        .contentType(MediaType.APPLICATION_JSON).content(request))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("DAILY_CAPACITY_EXCEEDED"));
+        ManualDispatchDraft next = manualDraft("after-cancellation", List.of(COURIER_ID), "2099-08-24");
+        assertEquals(3, next.packages().size());
+        assertTrue(next.packages().stream().anyMatch(parcel -> PACKAGE_ID.equals(parcel.packageId())));
     }
 
     @Test
@@ -1305,9 +1346,13 @@ class DispatchApiIntegrationTest {
     }
 
     private ManualDispatchDraft manualDraft(String key, List<UUID> courierIds) throws Exception {
+        return manualDraft(key, courierIds, "2026-08-24");
+    }
+
+    private ManualDispatchDraft manualDraft(String key, List<UUID> courierIds, String date) throws Exception {
         var result = mockMvc.perform(post("/api/admin/manual-dispatch-drafts").with(admin())
                 .header("Idempotency-Key", key).contentType(MediaType.APPLICATION_JSON)
-                .content(objectMapper.writeValueAsString(Map.of("serviceDate", "2026-08-24", "courierIds", courierIds))))
+                .content(objectMapper.writeValueAsString(Map.of("serviceDate", date, "courierIds", courierIds))))
                 .andExpect(status().isOk()).andReturn();
         return objectMapper.readValue(result.getResponse().getContentAsString(), ManualDispatchDraft.class);
     }

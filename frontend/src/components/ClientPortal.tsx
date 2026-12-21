@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import {
   ArrowRight,
+  ArrowRightLeft,
   Ban,
   CalendarClock,
   CheckCircle2,
@@ -40,6 +41,8 @@ import { LocationPicker } from './LocationPicker'
 import { usePortalNavigation } from './PortalShell'
 import { PricingTransparencyPanel } from './PricingTransparencyPanel'
 import { ExistingPackageActions, type EditablePackageContext } from './ExistingPackageActions'
+import { canManageRequestPackages, RequestPackageDialog, type RequestPackageAction } from './RequestPackageDialog'
+import { antananarivoToday } from './admin/adminHelpers'
 import { Button } from './Button'
 import { PhoneInput } from './PhoneInput'
 import { normalizePhoneNumber } from '../phone'
@@ -96,11 +99,14 @@ function RequestHistory({
   requests,
   onCancel,
   onAction,
+  onRequestAction,
 }: {
   requests: DeliveryRequestRecord[]
   onCancel: (deliveryPackage: DeliveryRequestRecord['packages'][number]) => void
   onAction: (context: EditablePackageContext) => void
+  onRequestAction: (context: RequestPackageAction) => void
 }) {
+  const today = antananarivoToday()
   if (requests.length === 0) {
     return (
       <div className="client-history-empty">
@@ -114,6 +120,7 @@ function RequestHistory({
   return (
     <div className="client-history-list">
       {requests.map((request) => {
+        const canManage = canManageRequestPackages(request, today)
         const processingPackages = request.packages.filter((item) => !item.finalOutcome).length
         const allCancelled = request.packages.length > 0
           && request.packages.every((item) => item.finalOutcome === 'CANCELLED' || item.finalOutcome === 'OMITTED')
@@ -144,6 +151,9 @@ function RequestHistory({
               <div className="client-history-pickup">
                 <MapPin aria-hidden="true" />
                 <div><small>Point de retrait</small><strong>{request.pickup.label}</strong><span>{request.pickup.query}</span></div>
+                {canManage && <Button variant="secondary" size="small" onClick={() => onRequestAction({ request })}>
+                  <PackagePlus aria-hidden="true" />Ajouter un colis
+                </Button>}
               </div>
               {request.capacity.warning && (
                 <p className="client-history-warning">Demande historique enregistrée avec l’ancienne politique de capacité.</p>
@@ -181,6 +191,7 @@ function RequestHistory({
                         <div className="client-history-packages__actions" role="group" aria-label={`Actions pour ${item.recipientName}`}>
                           {item.canEdit && <>
                             <Button variant="secondary" size="small" onClick={() => onAction({ item, ownerAccountId: request.ownerAccountId, requestedDate: request.requestedDate, requestKind: request.requestKind, action: 'EDIT' })}><PencilLine aria-hidden="true" />Modifier</Button>
+                            {canManage && <Button variant="secondary" size="small" onClick={() => onRequestAction({ request, item })}><ArrowRightLeft aria-hidden="true" />Déplacer</Button>}
                             <Button variant="secondary" size="small" onClick={() => onAction({ item, ownerAccountId: request.ownerAccountId, requestedDate: request.requestedDate, requestKind: request.requestKind, action: 'RESCHEDULE' })}><CalendarClock aria-hidden="true" />Reprogrammer</Button>
                           </>}
                           {canCancel && (
@@ -365,6 +376,7 @@ export function ClientPortal({ accessToken, welcome = false, onWelcomeDismiss }:
   const [packageToCancel, setPackageToCancel] = useState<DeliveryRequestRecord['packages'][number]>()
   const [cancelling, setCancelling] = useState(false)
   const [packageAction, setPackageAction] = useState<EditablePackageContext>()
+  const [requestAction, setRequestAction] = useState<RequestPackageAction>()
   const [requestFormMounted, setRequestFormMounted] = useState(view === 'new-request')
   const [profileMounted, setProfileMounted] = useState(view === 'profile')
   const [requestFormKey, setRequestFormKey] = useState(0)
@@ -457,6 +469,16 @@ export function ClientPortal({ accessToken, welcome = false, onWelcomeDismiss }:
     }
   }
 
+  async function refreshAfterRequestChange(message: string) {
+    setRequestAction(undefined)
+    setSuccessMessage(message)
+    try {
+      setRequests(await listDeliveryRequests(accessToken))
+    } catch {
+      setActionError('Changement enregistré. Actualisez la liste pour voir les demandes à jour.')
+    }
+  }
+
   if (loading) {
     return <section className="client-portal-state" aria-live="polite"><LoaderCircle className="spin" aria-hidden="true" /><strong>Ouverture de votre espace…</strong><span>Nous récupérons vos demandes de livraison.</span></section>
   }
@@ -525,9 +547,12 @@ export function ClientPortal({ accessToken, welcome = false, onWelcomeDismiss }:
           <div><p className="eyebrow">Suivi</p><h2>Mes demandes de livraison</h2></div>
           <button className="button button--secondary" type="button" onClick={() => void load()}><RefreshCw aria-hidden="true" />Actualiser</button>
         </div>
-        <RequestHistory requests={requests} onCancel={setPackageToCancel} onAction={setPackageAction} />
+        <RequestHistory requests={requests} onCancel={setPackageToCancel} onAction={setPackageAction}
+          onRequestAction={(action) => { setSuccessMessage(undefined); setActionError(undefined); setRequestAction(action) }} />
       </section>
 
+      {requestAction && <RequestPackageDialog context={requestAction} accessToken={accessToken}
+        onClose={() => setRequestAction(undefined)} onSaved={(message) => void refreshAfterRequestChange(message)} />}
       {packageAction && <ExistingPackageActions context={packageAction} accessToken={accessToken} onClose={() => setPackageAction(undefined)}
         onSaved={async () => { setRequests(await listDeliveryRequests(accessToken)); setSuccessMessage(packageAction.action === 'EDIT' ? 'Le colis a été modifié.' : 'Le colis a été reprogrammé.') }} />}
       {packageToCancel && (

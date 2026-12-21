@@ -33,6 +33,18 @@ public class ClientDeliveryRequestController {
         return service.findForOwner(accountId(jwt));
     }
 
+    @GetMapping("/{id}/move-targets")
+    public List<DeliveryRequestResponse> moveTargets(@PathVariable UUID id, @AuthenticationPrincipal Jwt jwt) {
+        return service.moveTargets(id, accountId(jwt));
+    }
+
+    @PostMapping("/{id}/packages")
+    public DeliveryRequestResponse addPackage(@PathVariable UUID id,
+            @Valid @RequestBody AddDeliveryPackageRequest request, @AuthenticationPrincipal Jwt jwt) {
+        UUID actor = accountId(jwt);
+        return service.addPackage(id, actor, actor, request);
+    }
+
     @GetMapping("/{id}")
     public DeliveryRequestResponse get(
             @PathVariable UUID id,
