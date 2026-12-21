@@ -43,6 +43,66 @@ describe('AdminPostponedPackagesPanel', () => {
     vi.unstubAllGlobals()
   })
 
+  it('passe le report en retour avec le détenteur choisi, sans reprogrammer ni rouvrir le rapport', async () => {
+    const held = { ...item, suggestedHolderCourierId: courier.id, suggestedHolderCourierName: courier.name }
+    const other = { id: 'courier-2', name: 'Tiana', active: true }
+    const fetchMock = vi.fn().mockResolvedValueOnce(response([held]))
+      .mockResolvedValueOnce(response(undefined, 204)).mockResolvedValueOnce(response([]))
+    vi.stubGlobal('fetch', fetchMock)
+    const onChanged = vi.fn()
+    render(<AdminPostponedPackagesPanel accessToken="admin-token" onChanged={onChanged} couriers={[courier, other]} />)
+    expect(await screen.findByText('Dernier livreur : Jean')).toBeInTheDocument()
+    fireEvent.click(await screen.findByRole('button', { name: /Passer en retour/ }))
+    const dialog = screen.getByRole('dialog')
+    expect(dialog).toHaveTextContent('Les frais et les encaissements restent inchangés')
+    const chooser = within(dialog).getByRole('combobox', { name: 'Livreur qui possède le colis' })
+    expect(chooser).toHaveValue('Jean')
+    const confirm = within(dialog).getByRole('button', { name: 'Confirmer le passage en retour' })
+    fireEvent.change(chooser, { target: { value: 'Tia' } })
+    expect(confirm).toBeDisabled()
+    fireEvent.mouseDown(within(dialog).getByRole('option', { name: /Tiana/ }))
+    expect(confirm).toBeEnabled()
+    fireEvent.click(confirm)
+    expect(await screen.findByRole('status')).toHaveTextContent('Passage en retour enregistré')
+    expect(fetchMock).toHaveBeenCalledWith('/api/admin/delivery-days/2099-02-01/packages/package-1/follow-up', expect.objectContaining({
+      method: 'PUT', body: JSON.stringify({ target: 'RETURN_TO_SENDER', version: 3, reportClosed: true, holderCourierId: other.id }),
+    }))
+    expect(await screen.findByText('Aucun colis à reprogrammer')).toBeInTheDocument()
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method)).toHaveLength(1)
+    expect(onChanged).toHaveBeenCalledOnce()
+  })
+
+  it.each([
+    { expected: 'Lala', followUpCourierId: 'c3', followUpCourierName: 'Lala', actualCourierId: 'c2', actualCourierName: 'Hery' },
+    { expected: 'Hery', actualCourierId: 'c2', actualCourierName: 'Hery' },
+    { expected: 'Jean' },
+  ])('propose le dernier détenteur connu ($expected) pour le retour et garde le formulaire en cas de conflit', async ({ expected, ...holders }) => {
+    const held = { ...item, package: { ...item.package, distributorCourierId: courier.id, distributorCourierName: courier.name, ...holders } }
+    const fetchMock = vi.fn().mockResolvedValueOnce(response([held]))
+      .mockResolvedValueOnce(response({ message: 'Ce colis est déjà reprogrammé.' }, 409))
+    vi.stubGlobal('fetch', fetchMock)
+    const onChanged = vi.fn()
+    render(<AdminPostponedPackagesPanel accessToken="admin-token" onChanged={onChanged} />)
+    fireEvent.click(await screen.findByRole('button', { name: /Passer en retour/ }))
+    expect(screen.getByRole('combobox')).toHaveValue(expected)
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmer le passage en retour' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Ce colis est déjà reprogrammé.')
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    expect(screen.getByRole('article')).toHaveTextContent('Rakoto')
+    expect(onChanged).not.toHaveBeenCalled()
+  })
+
+  it('refuse un retour sans détenteur et laisse annuler sans changement', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(response([item]))
+    vi.stubGlobal('fetch', fetchMock)
+    render(<AdminPostponedPackagesPanel accessToken="token" onChanged={vi.fn()} />)
+    fireEvent.click(await screen.findByRole('button', { name: /Passer en retour/ }))
+    expect(screen.getByRole('button', { name: 'Confirmer le passage en retour' })).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Annuler' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(fetchMock).toHaveBeenCalledOnce()
+  })
+
   it('reprogramme un colis après clôture à la date choisie avec un nouveau retrait', async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(response([item]))

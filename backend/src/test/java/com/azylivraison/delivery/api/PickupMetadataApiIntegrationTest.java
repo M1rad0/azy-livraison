@@ -137,6 +137,66 @@ class PickupMetadataApiIntegrationTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
     }
 
+    @Test
+    void briefingUsesTheCurrentReturnInstructionAndHolderWithoutRewritingClosedOutcomes() throws Exception {
+        UUID originalHolder = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO courier_profile(id,name,contact,active,vehicle_type,default_departure_time,
+                    departure_location_label,departure_latitude,departure_longitude)
+                VALUES (?,'Fara','0341112234',TRUE,'MOTO','06:00','Départ',-18.90,47.52)
+                """, originalHolder);
+        UUID originalReturn = UUID.fromString(create(true).path("packages").get(0).path("id").asText());
+        UUID originallyPostponed = UUID.fromString(create(false).path("packages").get(0).path("id").asText());
+        jdbc.update("""
+                UPDATE delivery_package SET status='DISPATCHED',final_outcome='RETURN_TO_SENDER',
+                    actual_collected_ariary=0,outcome_recorded_at=CURRENT_TIMESTAMP,outcome_recorded_by_account_id=?,
+                    actual_delivery_courier_id=?,actual_delivery_courier_name='Fara',
+                    actual_delivery_courier_contact='0341112234',actual_delivery_vehicle_type='MOTO'
+                WHERE id=?
+                """, ADMIN, originalHolder, originalReturn);
+        jdbc.update("""
+                UPDATE delivery_package SET status='DISPATCHED',final_outcome='POSTPONED',
+                    outcome_recorded_at=CURRENT_TIMESTAMP,outcome_recorded_by_account_id=? WHERE id=?
+                """, ADMIN, originallyPostponed);
+        closeDay();
+        UUID originalDraft = draft(DATE.plusDays(1), originalHolder);
+        UUID newDraft = draft(DATE.plusDays(2), COURIER);
+        String path = "/api/admin/manual-dispatch-drafts/{id}/pending-returns";
+
+        jdbc.update("UPDATE delivery_package SET follow_up_outcome='POSTPONED' WHERE id=?", originalReturn);
+        jdbc.update("""
+                UPDATE delivery_package SET follow_up_outcome='RETURN_TO_SENDER', follow_up_courier_id=? WHERE id=?
+                """, COURIER, originallyPostponed);
+        mvc.perform(get(path, originalDraft).with(auth(ADMIN, "ADMIN")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$").isEmpty());
+        mvc.perform(get(path, newDraft).with(auth(ADMIN, "ADMIN")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].packageId").value(originallyPostponed.toString()))
+                .andExpect(jsonPath("$[0].holderCourierId").value(COURIER.toString()));
+
+        jdbc.update("""
+                UPDATE delivery_package SET follow_up_return_completed_at=CURRENT_TIMESTAMP,
+                    follow_up_return_completed_by_account_id=? WHERE id=?
+                """, ADMIN, originallyPostponed);
+        jdbc.update("""
+                UPDATE delivery_package SET follow_up_outcome='RETURN_TO_SENDER', follow_up_courier_id=? WHERE id=?
+                """, COURIER, originalReturn);
+        mvc.perform(get(path, originalDraft).with(auth(ADMIN, "ADMIN")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$").isEmpty());
+        mvc.perform(get(path, newDraft).with(auth(ADMIN, "ADMIN")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].packageId").value(originalReturn.toString()))
+                .andExpect(jsonPath("$[0].holderCourierId").value(COURIER.toString()))
+                .andExpect(jsonPath("$[0].holderCourierName").value("Jean"));
+
+        jdbc.update("""
+                UPDATE delivery_package SET return_completed_at=CURRENT_TIMESTAMP,
+                    return_completed_by_account_id=? WHERE id=?
+                """, ADMIN, originalReturn);
+        mvc.perform(get(path, newDraft).with(auth(ADMIN, "ADMIN")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$").isEmpty());
+    }
+
     private UUID draft(LocalDate date, UUID courier) {
         UUID id = UUID.randomUUID();
         jdbc.update("INSERT INTO delivery_operation_day(service_date,status) VALUES (?,'OPEN')",date);

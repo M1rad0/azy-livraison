@@ -15,8 +15,9 @@ import com.azylivraison.dailyworkflow.repository.DailyWorkflowRepository.CarryFo
 import com.azylivraison.dailyworkflow.repository.DailyWorkflowRepository.CourierSnapshot;
 import com.azylivraison.dailyworkflow.repository.DailyWorkflowRepository.DeliveryFeeRecord;
 import com.azylivraison.dailyworkflow.repository.DailyWorkflowRepository.PackageForUpdate;
-import com.azylivraison.dailyworkflow.repository.DailyWorkflowRepository.PendingReturn;
 import com.azylivraison.dailyworkflow.repository.DailyWorkflowRepository.PostponedPackage;
+import com.azylivraison.dailyworkflow.repository.DailyWorkflowRepository.ReturnHistory;
+import com.azylivraison.dailyworkflow.repository.DailyWorkflowRepository.SellerReturn;
 import com.azylivraison.dailyworkflow.repository.DailyWorkflowRepository.SettingsSnapshot;
 import com.azylivraison.delivery.domain.ConfirmedLocation;
 import com.azylivraison.delivery.domain.DeliveryPackageOutcome;
@@ -75,8 +76,20 @@ public class DailyWorkflowService {
     }
 
     @Transactional(readOnly = true)
-    public List<PendingReturn> pendingReturns(String query) {
+    public List<SellerReturn> pendingReturns(String query) {
         return repository.findPendingReturns(query);
+    }
+
+    @Transactional(readOnly = true)
+    public ReturnHistory returnHistory(String query, int page, int size) {
+        if (page < 0) throw new DailyWorkflowInputException("Le numéro de page doit être positif ou nul.");
+        if (size < 1 || size > 100) {
+            throw new DailyWorkflowInputException("Une page doit contenir entre 1 et 100 éléments.");
+        }
+        if (query != null && query.trim().length() > 200) {
+            throw new DailyWorkflowInputException("La recherche ne doit pas dépasser 200 caractères.");
+        }
+        return repository.findReturnHistory(query, page, size);
     }
 
     @Transactional
@@ -157,7 +170,11 @@ public class DailyWorkflowService {
         if (deliveryPackage.technicalStatus() != DeliveryPackageStatus.DISPATCHED) {
             throw new DailyWorkflowConflictException("Ce colis ne fait pas partie du plan dispatché.");
         }
-        if (outcome != DeliveryPackageOutcome.POSTPONED
+        if (deliveryPackage.returnCompleted()
+                && (deliveryPackage.followUpOutcome() != null || outcome != deliveryPackage.finalOutcome())) {
+            throw new DailyWorkflowConflictException("Ce colis a déjà été remis au vendeur. Son état ne peut plus changer.");
+        }
+        if ((outcome != DeliveryPackageOutcome.POSTPONED || deliveryPackage.followUpOutcome() != null)
                 && repository.hasCarriedForwardSuccessor(packageId)) {
             throw new DailyWorkflowConflictException(
                     "Ce report a déjà créé un colis reprogrammé. Son état ne peut plus être remplacé.");
@@ -219,6 +236,47 @@ public class DailyWorkflowService {
     }
 
     @Transactional
+    public void changeFollowUp(LocalDate serviceDate, UUID packageId, DeliveryPackageOutcome target,
+            UUID holderCourierId, long expectedVersion, boolean expectedClosed, UUID actorAccountId) {
+        if (target != DeliveryPackageOutcome.RETURN_TO_SENDER && target != DeliveryPackageOutcome.POSTPONED) {
+            throw new DailyWorkflowInputException("Choisissez Reporté ou À retourner.");
+        }
+        OperationDay day = repository.lockDay(serviceDate)
+                .orElseThrow(() -> new DailyWorkflowNotFoundException("Cette journée est introuvable."));
+        PackageForUpdate source = requirePackage(packageId);
+        requirePackageInDay(day, source);
+        requireVersion(expectedVersion, source.version(), "Le colis a été modifié entre-temps. Actualisez la liste.");
+        DeliveryPackageOutcome current = source.effectiveFollowUp();
+        if (source.technicalStatus() != DeliveryPackageStatus.DISPATCHED
+                || (current != DeliveryPackageOutcome.RETURN_TO_SENDER && current != DeliveryPackageOutcome.POSTPONED)
+                || current == target) {
+            throw new DailyWorkflowConflictException("Ce colis ne peut pas changer de suite dans son état actuel.");
+        }
+        if (source.returnCompleted() || repository.hasCarriedForwardSuccessor(packageId)) {
+            throw new DailyWorkflowConflictException("Ce colis a déjà été remis au vendeur ou reprogrammé.");
+        }
+        // The confirmation dialog must describe the financial effect that is actually applied.
+        boolean closed = clientClosures.isClientClosed(serviceDate, source.ownerAccountId());
+        if (expectedClosed != closed) {
+            throw new DailyWorkflowConflictException("La clôture a changé entre-temps. Actualisez la liste avant de confirmer.");
+        }
+        if ((target == DeliveryPackageOutcome.RETURN_TO_SENDER) != (holderCourierId != null)) {
+            throw new DailyWorkflowInputException("Indiquez le détenteur du colis uniquement pour le passage en retour.");
+        }
+        if (!closed) {
+            if (target != DeliveryPackageOutcome.POSTPONED) {
+                throw new DailyWorkflowConflictException("Modifiez ce colis dans le compte rendu avant clôture.");
+            }
+            recordOutcome(serviceDate, packageId, target, null, null, source.outcomeNote(),
+                    expectedVersion, actorAccountId);
+            return;
+        }
+        CourierSnapshot holder = holderCourierId == null ? null : repository.findCourierSnapshot(holderCourierId)
+                .orElseThrow(() -> new DailyWorkflowInputException("Le livreur qui détient le colis est introuvable."));
+        repository.changeFollowUp(source, target, holder, actorAccountId, Instant.now());
+    }
+
+    @Transactional
     public DailyOperationDetails markReturnCompleted(
             LocalDate serviceDate,
             UUID packageId,
@@ -237,10 +295,11 @@ public class DailyWorkflowService {
                     "Le retour ne peut être confirmé qu'après le dispatch.");
         }
         requireVersion(expectedVersion, deliveryPackage.version(), "Le colis a été modifié entre-temps.");
-        if (deliveryPackage.finalOutcome() != DeliveryPackageOutcome.RETURN_TO_SENDER) {
+        if (deliveryPackage.effectiveFollowUp() != DeliveryPackageOutcome.RETURN_TO_SENDER
+                || repository.hasCarriedForwardSuccessor(packageId)) {
             throw new DailyWorkflowConflictException("Ce colis n'est pas marqué À retourner.");
         }
-        if (deliveryPackage.returnCompletedAt() != null) {
+        if (deliveryPackage.returnCompleted()) {
             throw new DailyWorkflowConflictException("Le retour de ce colis a déjà été confirmé.");
         }
         repository.markReturnCompleted(deliveryPackage, actorAccountId, Instant.now());
@@ -263,7 +322,7 @@ public class DailyWorkflowService {
         PackageForUpdate source = requirePackage(packageId);
         requirePackageInDay(sourceDay, source);
         requireVersion(expectedVersion, source.version(), "Le colis a été modifié entre-temps.");
-        if (source.finalOutcome() != DeliveryPackageOutcome.POSTPONED) {
+        if (source.effectiveFollowUp() != DeliveryPackageOutcome.POSTPONED || source.returnCompleted()) {
             throw new DailyWorkflowConflictException("Seul un colis reporté peut être reprogrammé.");
         }
         if (repository.hasCarriedForwardSuccessor(packageId)) {

@@ -8,9 +8,12 @@ import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 import com.azylivraison.dailyworkflow.domain.DailyPackageRecord;
 import com.azylivraison.dailyworkflow.domain.DeliveryFeeMode;
@@ -65,9 +68,19 @@ public class DailyWorkflowRepository {
                 Date.valueOf(serviceDate)).stream().findFirst();
     }
 
+    private static final String REPORT_CLOSED = """
+              (listing_day.status = 'CLOSED' OR EXISTS (
+                  SELECT 1 FROM delivery_operation_client_closure closure
+                  WHERE closure.service_date = listing_day.service_date
+                    AND closure.client_account_id = dr.owner_account_id AND closure.status = 'CLOSED'
+              ))
+              """;
+
     private static final String SELECT_PACKAGES = """
                 SELECT p.id AS package_id, p.delivery_request_id,
                        listing_day.service_date AS source_service_date,
+                """ + REPORT_CLOSED + """
+                       AS report_closed,
                        dr.owner_account_id,
                        COALESCE(snapshot.display_name, account.display_name) AS owner_display_name,
                        COALESCE(snapshot.phone, account.phone) AS owner_phone,
@@ -82,7 +95,7 @@ public class DailyWorkflowRepository {
                        p.destination_latitude, p.destination_longitude,
                        p.contact, p.amount_to_collect_ariary, p.mobile_money_paid,
                        p.desired_delivery_time, p.desired_delivery_end_time, p.delivery_time_preference,
-                       COALESCE(p.actual_delivery_courier_id, outcome.distributor_courier_id,
+                       COALESCE(p.follow_up_courier_id, p.actual_delivery_courier_id, outcome.distributor_courier_id,
                                 express_courier.courier_id, p.held_by_courier_id) AS suggested_holder_courier_id,
                        p.pricing_zone_id, p.pricing_zone_name, p.delivery_fee_ariary,
                        p.distance_from_center_meters, p.pricing_distance_mode,
@@ -90,6 +103,8 @@ public class DailyWorkflowRepository {
                        p.delivery_fee_override_reason, p.delivery_fee_overridden_at,
                        p.delivery_fee_version,
                        p.status, p.unassigned_reason, p.final_outcome,
+                       p.follow_up_outcome, p.follow_up_courier_id, p.follow_up_courier_name,
+                       p.follow_up_courier_contact, p.follow_up_return_completed_at,
                        p.actual_collected_ariary, p.outcome_note, p.outcome_recorded_at,
                        p.return_completed_at, p.carried_forward_from_package_id,
                        successor.id AS carried_forward_to_package_id,
@@ -179,40 +194,75 @@ public class DailyWorkflowRepository {
     public List<PostponedPackage> findPostponedPackages(String query) {
         String normalizedQuery = normalizeFollowUpQuery(query);
         return jdbcTemplate.query(SELECT_FOLLOW_UP_PACKAGES + """
-                  AND p.final_outcome = 'POSTPONED'
+                  AND COALESCE(p.follow_up_outcome, p.final_outcome) = 'POSTPONED'
                   AND successor.id IS NULL
-                  AND (listing_day.status = 'CLOSED' OR EXISTS (
-                      SELECT 1 FROM delivery_operation_client_closure closure
-                      WHERE closure.service_date = listing_day.service_date
-                        AND closure.client_account_id = dr.owner_account_id
-                        AND closure.status = 'CLOSED'
-                  ))
-                """ + FOLLOW_UP_ORDER, (resultSet, rowNumber) -> new PostponedPackage(
+                  AND
+                """ + REPORT_CLOSED + FOLLOW_UP_ORDER, (resultSet, rowNumber) -> new PostponedPackage(
                         resultSet.getObject("source_service_date", LocalDate.class),
                         mapDailyPackage(resultSet, rowNumber),
                         resultSet.getObject("suggested_holder_courier_id", UUID.class), null))
                 .stream()
-                .filter(item -> matchesFollowUpQuery(item.deliveryPackage(), normalizedQuery))
                 .map(this::withSuggestedHolder)
+                .filter(item -> matchesFollowUpQuery(item.deliveryPackage(), item.suggestedHolderCourierName(), normalizedQuery))
                 .toList();
     }
 
-    public List<PendingReturn> findPendingReturns(String query) {
+    public List<SellerReturn> findPendingReturns(String query) {
         String normalizedQuery = normalizeFollowUpQuery(query);
         // Physical hand-back can be recorded immediately, including after a client or day closes.
         return jdbcTemplate.query(SELECT_FOLLOW_UP_PACKAGES + """
-                  AND p.final_outcome = 'RETURN_TO_SENDER'
-                  AND p.return_completed_at IS NULL
-                """ + FOLLOW_UP_ORDER, (resultSet, rowNumber) -> new PendingReturn(
-                        resultSet.getObject("source_service_date", LocalDate.class),
-                        mapDailyPackage(resultSet, rowNumber)))
+                  AND COALESCE(p.follow_up_outcome, p.final_outcome) = 'RETURN_TO_SENDER'
+                  AND p.return_completed_at IS NULL AND p.follow_up_return_completed_at IS NULL
+                  AND successor.id IS NULL
+                """ + FOLLOW_UP_ORDER, this::mapSellerReturn)
                 .stream()
-                .filter(item -> matchesFollowUpQuery(item.deliveryPackage(), normalizedQuery))
+                .filter(item -> matchesFollowUpQuery(item.deliveryPackage(), null, normalizedQuery))
                 .toList();
     }
 
+    private SellerReturn mapSellerReturn(ResultSet resultSet, int rowNumber) throws SQLException {
+        return new SellerReturn(resultSet.getObject("source_service_date", LocalDate.class),
+                mapDailyPackage(resultSet, rowNumber), resultSet.getBoolean("report_closed"));
+    }
+
+    // Use the same resolved seller/courier names as the pending list, including closed-day snapshots.
+    private static final List<String> HISTORY_SEARCH_FIELDS = List.of(
+            "owner_display_name", "owner_phone", "recipient_name", "contact", "pickup_contact",
+            "pickup_label", "pickup_query", "destination_label", "destination_query", "outcome_note",
+            "COALESCE(follow_up_courier_name, actual_delivery_courier_name, distributor_courier_name)",
+            "CASE WHEN follow_up_courier_id IS NOT NULL THEN follow_up_courier_contact ELSE actual_delivery_courier_contact END");
+    private static final String HISTORY_SEARCH = HISTORY_SEARCH_FIELDS.stream()
+            .map(field -> "LOWER(" + field + ") LIKE ? ESCAPE '!'")
+            .collect(Collectors.joining(" OR ", " WHERE (", ")"));
+
+    public ReturnHistory findReturnHistory(String query, int page, int size) {
+        String source = " FROM (" + SELECT_FOLLOW_UP_PACKAGES + """
+                  AND COALESCE(p.follow_up_outcome, p.final_outcome) = 'RETURN_TO_SENDER'
+                  AND COALESCE(p.follow_up_return_completed_at, p.return_completed_at) IS NOT NULL
+                ) completed_returns
+                """;
+        List<Object> parameters = new ArrayList<>();
+        String normalized = normalizeFollowUpQuery(query);
+        if (normalized != null) {
+            source += HISTORY_SEARCH;
+            String pattern = "%" + normalized.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%";
+            parameters.addAll(Collections.nCopies(HISTORY_SEARCH_FIELDS.size(), pattern));
+        }
+        long count = jdbcTemplate.queryForObject("SELECT COUNT(*)" + source, Long.class, parameters.toArray());
+        long offset = (long) page * size;
+        if (offset >= count) return new ReturnHistory(List.of(), count);
+        parameters.add(size);
+        parameters.add(offset);
+        List<SellerReturn> items = jdbcTemplate.query("SELECT *" + source
+                        + " ORDER BY COALESCE(follow_up_return_completed_at, return_completed_at) DESC, package_id DESC LIMIT ? OFFSET ?",
+                this::mapSellerReturn, parameters.toArray());
+        return new ReturnHistory(items, count);
+    }
+
     private PostponedPackage withSuggestedHolder(PostponedPackage item) {
-        UUID holder = item.deliveryPackage().actualCourierId();
+        // Explicit custody and actual hand-offs take precedence over the original pickup.
+        UUID holder = item.deliveryPackage().followUpCourierId();
+        if (holder == null) holder = item.deliveryPackage().actualCourierId();
         if (holder == null) {
             // POSTPONED clears the outcome's actual courier. Retain the last real handler
             // from the immutable audit trail before falling back to the final dispatch.
@@ -220,7 +270,7 @@ public class DailyWorkflowRepository {
                     SELECT payload_json FROM delivery_event
                     WHERE delivery_package_id = ? AND event_type = 'PACKAGE_OUTCOME_RECORDED'
                       AND payload_json LIKE '%"actualCourierId":"%'
-                    ORDER BY created_at DESC
+                    ORDER BY created_at DESC LIMIT 1
                     """, String.class, item.deliveryPackage().packageId());
             if (!events.isEmpty()) {
                 var matcher = java.util.regex.Pattern.compile("\\\"actualCourierId\\\":\\\"([0-9a-fA-F-]{36})\\\"")
@@ -280,13 +330,15 @@ public class DailyWorkflowRepository {
         return query == null || query.isBlank() ? null : query.trim().toLowerCase(java.util.Locale.ROOT);
     }
 
-    private boolean matchesFollowUpQuery(DailyPackageRecord item, String query) {
+    private boolean matchesFollowUpQuery(DailyPackageRecord item, String suggestedName, String query) {
         if (query == null) return true;
+        String courierName = item.followUpCourierId() == null ? item.actualCourierName() : item.followUpCourierName();
+        String courierContact = item.followUpCourierId() == null ? item.actualCourierContact() : item.followUpCourierContact();
+        if (courierName == null) courierName = suggestedName != null ? suggestedName : item.distributorCourierName();
         return java.util.stream.Stream.of(item.ownerDisplayName(), item.ownerPhone(), item.recipientName(),
                         item.contact(), item.pickupContact(), item.pickup().label(), item.pickup().query(),
                         item.destination().label(), item.destination().query(), item.outcomeNote(),
-                        item.actualCourierName() == null ? item.distributorCourierName() : item.actualCourierName(),
-                        item.actualCourierContact())
+                        courierName, courierContact)
                 .anyMatch(value -> value != null && value.toLowerCase(java.util.Locale.ROOT).contains(query));
     }
 
@@ -435,6 +487,8 @@ public class DailyWorkflowRepository {
                     actual_delivery_courier_name = ?,
                     actual_delivery_courier_contact = ?,
                     actual_delivery_vehicle_type = ?,
+                    follow_up_outcome = NULL, follow_up_courier_id = NULL,
+                    follow_up_courier_name = NULL, follow_up_courier_contact = NULL,
                     return_completed_at = CASE
                         WHEN ? = 'RETURN_TO_SENDER' THEN return_completed_at ELSE NULL END,
                     return_completed_by_account_id = CASE
@@ -481,14 +535,44 @@ public class DailyWorkflowRepository {
                 resultSet.getString("vehicle_type")), courierId).stream().findFirst();
     }
 
-    public void markReturnCompleted(PackageForUpdate source, UUID actorAccountId, Instant now) {
+    /** The closed accounting outcome, amounts and actual courier must remain untouched. */
+    public void changeFollowUp(PackageForUpdate source, DeliveryPackageOutcome target,
+            CourierSnapshot holder, UUID actorAccountId, Instant now) {
         jdbcTemplate.update("""
+                UPDATE delivery_package
+                SET follow_up_outcome = ?,
+                    follow_up_courier_id = COALESCE(?, follow_up_courier_id),
+                    follow_up_courier_name = COALESCE(?, follow_up_courier_name),
+                    follow_up_courier_contact = CASE WHEN ? THEN ? ELSE follow_up_courier_contact END,
+                    version = version + 1, updated_at = ?
+                WHERE id = ?
+                """, target.name(), holder == null ? null : holder.courierId(),
+                holder == null ? null : holder.name(), holder != null, holder == null ? null : holder.contact(),
+                timestamp(now), source.packageId());
+        insertDeliveryEvent(source, "PACKAGE_FOLLOW_UP_CHANGED", source.effectiveFollowUp().name(),
+                target.name(), actorAccountId, "{\"holderCourierId\":"
+                        + jsonString(holder == null ? null : holder.courierId().toString()) + "}", now);
+    }
+
+    public void markReturnCompleted(PackageForUpdate source, UUID actorAccountId, Instant now) {
+        // A postponed parcel can come back to the seller after its original report was closed.
+        // In that case even the physical return timestamp belongs to the follow-up alone.
+        String update = source.finalOutcome() == DeliveryPackageOutcome.POSTPONED ? """
+                UPDATE delivery_package
+                SET follow_up_return_completed_at = ?, follow_up_return_completed_by_account_id = ?,
+                    version = version + 1, updated_at = ?
+                WHERE id = ? AND follow_up_outcome = 'RETURN_TO_SENDER'
+                  AND follow_up_return_completed_at IS NULL
+                """ : """
                 UPDATE delivery_package
                 SET return_completed_at = ?, return_completed_by_account_id = ?,
                     version = version + 1, updated_at = ?
                 WHERE id = ? AND final_outcome = 'RETURN_TO_SENDER'
                   AND return_completed_at IS NULL
-                """, timestamp(now), actorAccountId, timestamp(now), source.packageId());
+                """;
+        if (jdbcTemplate.update(update, timestamp(now), actorAccountId, timestamp(now), source.packageId()) != 1) {
+            throw new IllegalStateException("Le retour de ce colis n’a pas pu être confirmé.");
+        }
         insertDeliveryEvent(
                 source, "PACKAGE_RETURN_COMPLETED", "RETURN_TO_SENDER", "RETURN_TO_SENDER",
                 actorAccountId, "{\"returnCompleted\":true}", now);
@@ -824,7 +908,15 @@ public class DailyWorkflowRepository {
                 resultSet.getObject("desired_delivery_end_time", LocalTime.class),
                 DeliveryTimePreference.valueOf(resultSet.getString("delivery_time_preference")),
                 resultSet.getObject("pickup_time", LocalTime.class), resultSet.getString("pickup_contact"),
-                resultSet.getString("pickup_note"), resultSet.getString("delivery_comment"));
+                resultSet.getString("pickup_note"), resultSet.getString("delivery_comment"),
+                followUpOutcome(resultSet), resultSet.getObject("follow_up_courier_id", UUID.class),
+                resultSet.getString("follow_up_courier_name"), resultSet.getString("follow_up_courier_contact"),
+                instant(resultSet, "follow_up_return_completed_at"));
+    }
+
+    private DeliveryPackageOutcome followUpOutcome(ResultSet resultSet) throws SQLException {
+        String value = resultSet.getString("follow_up_outcome");
+        return value == null ? null : DeliveryPackageOutcome.valueOf(value);
     }
 
     private PackageForUpdate mapPackageForUpdate(ResultSet resultSet) throws SQLException {
@@ -877,6 +969,8 @@ public class DailyWorkflowRepository {
                 resultSet.getString("actual_delivery_courier_contact"),
                 resultSet.getString("actual_delivery_vehicle_type"),
                 instant(resultSet, "return_completed_at"),
+                resultSet.getString("outcome_note"), followUpOutcome(resultSet),
+                instant(resultSet, "follow_up_return_completed_at"),
                 resultSet.getObject("dispatch_plan_id", UUID.class),
                 instant(resultSet, "priority_at"),
                 resultSet.getLong("version"));
@@ -932,7 +1026,10 @@ public class DailyWorkflowRepository {
             UUID suggestedHolderCourierId, String suggestedHolderCourierName) {
     }
 
-    public record PendingReturn(LocalDate serviceDate, DailyPackageRecord deliveryPackage) {
+    public record SellerReturn(LocalDate serviceDate, DailyPackageRecord deliveryPackage, boolean reportClosed) {
+    }
+
+    public record ReturnHistory(List<SellerReturn> items, long totalElements) {
     }
 
     public record CourierSnapshot(UUID courierId, String name, String contact, String vehicleType) {
@@ -991,8 +1088,18 @@ public class DailyWorkflowRepository {
             String actualCourierContact,
             String actualCourierVehicleType,
             Instant returnCompletedAt,
+            String outcomeNote,
+            DeliveryPackageOutcome followUpOutcome,
+            Instant followUpReturnCompletedAt,
             UUID dispatchPlanId,
             Instant priorityAt,
             long version) {
+        public DeliveryPackageOutcome effectiveFollowUp() {
+            return followUpOutcome == null ? finalOutcome : followUpOutcome;
+        }
+
+        public boolean returnCompleted() {
+            return returnCompletedAt != null || followUpReturnCompletedAt != null;
+        }
     }
 }

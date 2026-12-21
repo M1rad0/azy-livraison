@@ -14,6 +14,7 @@ export type CourierWorkType = 'SALARIED' | 'RELIEF'
 export type DeliveryRequestStatus = 'PENDING' | 'PARTIALLY_DISPATCHED' | 'DISPATCHED' | 'CANCELLED'
 export type DeliveryPackageStatus = 'PENDING' | 'DISPATCHED' | 'UNASSIGNED'
 export type DeliveryPackageOutcome = 'DELIVERED' | 'CANCELLED' | 'POSTPONED' | 'RETURN_TO_SENDER' | 'OMITTED'
+export type PackageFollowUpOutcome = Extract<DeliveryPackageOutcome, 'POSTPONED' | 'RETURN_TO_SENDER'>
 export type DispatchStatus = 'GENERATING' | 'READY' | 'READY_WITH_WARNINGS' | 'FAILED' | 'CANCELLED' | 'SUPERSEDED'
 export type OperationDayStatus = 'OPEN' | 'DISPATCHING' | 'DISPATCHED' | 'CLOSED'
 export type ReportFormat = 'pdf' | 'xlsx'
@@ -521,6 +522,11 @@ export interface DailyOperationPackage {
   outcomeNote?: string | null
   outcomeRecordedAt?: string | null
   returnCompletedAt?: string | null
+  followUpOutcome?: PackageFollowUpOutcome | null
+  followUpCourierId?: string | null
+  followUpCourierName?: string | null
+  followUpCourierContact?: string | null
+  followUpReturnCompletedAt?: string | null
   carriedForwardFromPackageId?: string | null
   carriedForwardToPackageId?: string | null
   dispatchPlanId?: string | null
@@ -593,6 +599,7 @@ export interface CarryForwardResult {
 export interface DatedOperationPackage {
   serviceDate: string
   package: DailyOperationPackage
+  reportClosed?: boolean
 }
 
 export interface PostponedPackage extends DatedOperationPackage {
@@ -1317,6 +1324,19 @@ export function updateDeliveryPackageOutcome(
   )
 }
 
+export function changePackageFollowUp(
+  serviceDate: string,
+  packageId: string,
+  input: { target: PackageFollowUpOutcome; version: number; reportClosed: boolean; holderCourierId?: string },
+  accessToken: string,
+) {
+  return adminRequest<void>(
+    `delivery-days/${encodeURIComponent(serviceDate)}/packages/${encodeURIComponent(packageId)}/follow-up`,
+    accessToken,
+    jsonRequest('PUT', input),
+  )
+}
+
 export function markReturnCompleted(
   serviceDate: string,
   packageId: string,
@@ -1364,6 +1384,22 @@ export function listPostponedPackages(accessToken: string, query = '', signal?: 
 export function listPendingReturns(accessToken: string, query = '', signal?: AbortSignal) {
   const suffix = query.trim() ? `?query=${encodeURIComponent(query.trim())}` : ''
   return adminRequest<DatedOperationPackage[]>(`delivery-packages/returns${suffix}`, accessToken, { signal })
+}
+
+export function listReturnHistory(
+  accessToken: string,
+  { page, size, q }: { page: number; size: number; q: string },
+  signal?: AbortSignal,
+) {
+  const params = new URLSearchParams({ page: String(page), size: String(size) })
+  if (q.trim()) params.set('query', q.trim())
+  return adminRequest<{
+    items: DatedOperationPackage[]
+    totalElements: number
+    page: number
+    size: number
+    totalPages: number
+  }>(`delivery-packages/returns/history?${params}`, accessToken, { signal })
 }
 
 export function closeDeliveryDay(serviceDate: string, version: number, accessToken: string) {
