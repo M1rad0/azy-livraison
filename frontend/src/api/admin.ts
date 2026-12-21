@@ -5,7 +5,7 @@ import type {
   StrategyMetrics,
 } from './optimization'
 import type { PricingDistanceMode } from './pricing'
-import type { ClientContactNumber, ClientContactNumberInput, ClientDefaultPickup, ClientPayoutDestination, ClientPayoutDestinationInput, CreateDeliveryPackageInput, DeliveryPricingOptions, DeliveryTimePreference } from './client'
+import type { ClientContactNumber, ClientContactNumberInput, ClientDefaultPickup, ClientPayoutDestination, ClientPayoutDestinationInput, CreateDeliveryPackageInput, DeliveryPricingOptions, DeliveryTimePreference, MoveDeliveryPackageInput } from './client'
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? '/api'
 
@@ -1067,6 +1067,19 @@ export function quoteAdminDeliveryPrice(
     ...jsonRequest('POST', { destination, requestKind, ...options }),
     signal,
   })
+}
+
+export function listAdminPackageMoveTargets(requestId: string, accessToken: string, signal: AbortSignal) {
+  return adminRequest<DeliveryRequest[]>(`delivery-requests/${encodeURIComponent(requestId)}/move-targets`, accessToken, { signal })
+}
+
+export function moveAdminDeliveryPackage(packageId: string, input: MoveDeliveryPackageInput, accessToken: string) {
+  return adminRequest<DeliveryRequest>(`delivery-packages/${encodeURIComponent(packageId)}/move`, accessToken, jsonRequest('POST', input))
+}
+
+export function addAdminDeliveryPackage(requestId: string, expectedVersion: number, packageInput: CreateDeliveryPackageInput, accessToken: string) {
+  return adminRequest<DeliveryRequest>(`delivery-requests/${encodeURIComponent(requestId)}/packages`, accessToken,
+    jsonRequest('POST', { expectedVersion, packageInput }))
 }
 
 export function updateAdminDeliveryPackage(packageId: string, expectedVersion: number, input: CreateDeliveryPackageInput, accessToken: string) {

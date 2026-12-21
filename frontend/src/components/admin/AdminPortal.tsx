@@ -211,7 +211,7 @@ export function AdminPortal({ accessToken }: { accessToken: string }) {
           filters={pendingFilters}
           busy={pendingBusy}
           onFiltersChange={setPendingFilters}
-          onReload={() => void loadPending()}
+          onReload={() => { void loadPending(); void loadDispatchDay() }}
           onCancelPackage={cancelPackage}
           onOpenDispatch={() => openTab('dispatch')}
         />

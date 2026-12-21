@@ -109,6 +109,18 @@ const request: DeliveryRequestRecord = {
   }],
 }
 
+const editableRequest: DeliveryRequestRecord = {
+  ...request, requestKind: 'NORMAL', requestedDate: '2099-08-24', version: 5,
+  pickupTime: '08:30:00', pickupContact: '0381415216', pickupNote: 'Sonner',
+  packages: [{ ...request.packages[0], canEdit: true, version: 3 }],
+}
+
+async function openEditableRequest() {
+  vi.mocked(listDeliveryRequests).mockResolvedValue([editableRequest])
+  render(<ClientPortal accessToken="client-token" />)
+  fireEvent.click(await screen.findByText('Boutique Analakely', { selector: '.client-history-card__identity strong' }))
+}
+
 describe('ClientPortal', () => {
   beforeEach(() => {
     vi.mocked(getClientProfile).mockResolvedValue(profile)
@@ -128,6 +140,7 @@ describe('ClientPortal', () => {
 
   afterEach(() => {
     cleanup()
+    vi.unstubAllGlobals()
     vi.clearAllMocks()
   })
 
@@ -155,13 +168,80 @@ describe('ClientPortal', () => {
     expect(screen.getByLabelText('Contact client')).toHaveValue('0320000000')
   })
 
+  it('déplace vers un nouveau retrait sans changer la date ni les autres colis', async () => {
+    const destination = { ...editableRequest, id: 'next', pickup: { ...request.pickup, label: 'Annexe' } }
+    const fetchMock = vi.fn().mockResolvedValueOnce(Response.json([])).mockResolvedValueOnce(Response.json(destination))
+    vi.stubGlobal('fetch', fetchMock)
+    await openEditableRequest()
+    fireEvent.click(screen.getByRole('button', { name: 'Déplacer' }))
+    const dialog = screen.getByRole('dialog', { name: 'Déplacer le colis' })
+    expect(await within(dialog).findByRole('radio', { name: /Nouvelle demande/ })).toBeChecked()
+    const submit = within(dialog).getByRole('button', { name: 'Déplacer le colis' })
+    fireEvent.click(submit)
+    expect(within(dialog).getByRole('alert')).toHaveTextContent('Confirmez le nouveau point de retrait')
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(screen.getByLabelText(/Heure de récupération/)).toHaveValue('08:30')
+    expect(screen.getByLabelText(/Numéro à appeler au retrait/)).toHaveValue('0381415216')
+    fireEvent.change(screen.getByLabelText(/Note de récupération/), { target: { value: 'Passer à gauche' } })
+    fireEvent.change(screen.getByLabelText('Libellé du retrait'), { target: { value: 'Annexe' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Choisir Point de retrait' }))
+    vi.mocked(listDeliveryRequests).mockResolvedValue([destination])
+    fireEvent.click(submit)
+    await screen.findByText('Annexe', { selector: '.client-history-card__identity strong' })
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/client/delivery-requests/request-1/move-targets')
+    expect(fetchMock.mock.calls[1][0]).toBe('/api/client/delivery-packages/package-1/move')
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({
+      expectedVersion: 3, pickup: { label: 'Annexe', query: 'Point de retrait', latitude: -18.9, longitude: 47.52 },
+      pickupTime: '08:30', pickupContact: '0381415216', pickupNote: 'Passer à gauche',
+    })
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('permet de réessayer le chargement et garde la sélection si le retrait est déjà dispatché', async () => {
+    const target = { ...editableRequest, id: 'target', pickup: { ...request.pickup, label: 'Dépôt' } }
+    const fetchMock = vi.fn().mockRejectedValueOnce(new Error('Indisponible')).mockResolvedValueOnce(Response.json([target]))
+      .mockResolvedValueOnce(Response.json({ message: 'Dispatch déjà validé.' }, { status: 409 }))
+    vi.stubGlobal('fetch', fetchMock)
+    await openEditableRequest()
+    fireEvent.click(screen.getByRole('button', { name: 'Déplacer' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Réessayer' }))
+    const radio = await screen.findByRole('radio', { name: /Dépôt/ })
+    fireEvent.click(radio)
+    fireEvent.click(screen.getByRole('button', { name: 'Déplacer le colis' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Dispatch déjà validé.')
+    expect(radio).toBeChecked()
+    expect(listDeliveryRequests).toHaveBeenCalledTimes(1)
+  })
+
+  it('ajoute un colis avec la version de la demande sans permettre de tarif manuel', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(Response.json(editableRequest))
+    vi.stubGlobal('fetch', fetchMock)
+    await openEditableRequest()
+    fireEvent.click(screen.getByRole('button', { name: 'Ajouter un colis' }))
+    expect(screen.queryByRole('radio', { name: /Écrasement manuel/ })).not.toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('Nom du client destinataire'), { target: { value: 'Lova' } })
+    fireEvent.change(screen.getByLabelText('Contact client'), { target: { value: '038 14 152 16' } })
+    fireEvent.change(screen.getByLabelText(/Libellé \/ repère de livraison/), { target: { value: 'Maison' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Choisir Lieu de livraison' }))
+    await screen.findByText(/3.*000 Ar de livraison/)
+    fireEvent.click(screen.getByRole('button', { name: 'Enregistrer le colis' }))
+    await waitFor(() => expect(listDeliveryRequests).toHaveBeenCalledTimes(2))
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/client/delivery-requests/request-1/packages')
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body)
+    expect(body).toMatchObject({ expectedVersion: 5, packageInput: { recipientName: 'Lova', contact: '0381415216' } })
+    expect(body.packageInput).not.toHaveProperty('manualDeliveryFeeAriary')
+    expect(createDeliveryRequest).not.toHaveBeenCalled()
+  })
+
   it('masque modification et reprogrammation après dispatch', async () => {
-    vi.mocked(listDeliveryRequests).mockResolvedValue([{ ...request, packages: request.packages.map((item) => ({ ...item, canEdit: false, status: 'DISPATCHED', dispatchPlanId: 'plan' })) }])
+    vi.mocked(listDeliveryRequests).mockResolvedValue([{ ...editableRequest, packages: request.packages.map((item) => ({ ...item, canEdit: false, status: 'DISPATCHED', dispatchPlanId: 'plan' })) }])
     render(<ClientPortal accessToken="client-token" />)
     await screen.findByRole('heading', { name: 'Bonjour, Boutique Soa' })
     fireEvent.click(screen.getByText('Boutique Analakely', { selector: '.client-history-card__identity strong' }))
     expect(screen.queryByRole('button', { name: 'Modifier' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Reprogrammer' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Ajouter un colis' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Déplacer' })).not.toBeInTheDocument()
   })
 
   it('masque la navigation express quand le compte client n’y a pas droit', async () => {

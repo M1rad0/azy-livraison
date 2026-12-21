@@ -432,7 +432,8 @@
 
 .client-history-pickup {
   display: flex;
-  align-items: flex-start;
+  flex-wrap: wrap;
+  align-items: center;
   gap: 0.6rem;
   margin: 0.9rem 0;
   padding: 0.75rem;
@@ -448,6 +449,7 @@
 
 .client-history-pickup > div {
   display: grid;
+  flex: 1 1 10rem;
   min-width: 0;
   gap: 0.1rem;
   overflow-wrap: anywhere;
@@ -575,7 +577,7 @@
   justify-self: end;
   justify-content: flex-end;
   align-items: center;
-  max-width: 15rem;
+  max-width: min(100%, 15rem);
   gap: .35rem;
   margin-top: .25rem;
 }
@@ -1504,6 +1506,46 @@
   background: #fff;
 }
 
+.client-package-dialog.request-move-dialog {
+  width: min(100%, 42rem);
+  min-width: 0;
+}
+
+.request-package-context,
+.request-move-description {
+  margin: .8rem 0;
+  font-size: .75rem;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  color: var(--ink);
+}
+
+.request-package-context {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  border-radius: .75rem;
+  padding: .7rem;
+  background: #fff7f1;
+  font-weight: 700;
+}
+
+.request-package-context svg,
+.request-move-targets svg {
+  width: 1rem;
+  height: 1rem;
+  flex-shrink: 0;
+  color: var(--coral);
+}
+
+.request-move-targets .client-check-card { background: #fff; overflow-wrap: anywhere; }
+.request-move-targets .client-check-card:has(input:checked) {
+  border-color: var(--coral);
+  background: #fff7f1;
+}
+.request-move-targets strong { display: flex; gap: .4rem; align-items: center; font-size: .75rem; }
+.request-move-targets small { font-size: .68rem; color: #536a7d; }
+
 .client-profile-layout {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1796,7 +1838,10 @@
 
   .client-history-packages__actions {
     width: 100%;
+    justify-content: flex-start;
   }
+
+  .client-history-pickup > button { width: 100%; }
 
   .client-section-heading--actions {
     align-items: flex-start;

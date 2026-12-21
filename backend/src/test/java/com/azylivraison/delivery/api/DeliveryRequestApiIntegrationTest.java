@@ -1,5 +1,6 @@
 package com.azylivraison.delivery.api;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -36,6 +37,14 @@ class DeliveryRequestApiIntegrationTest {
     private static final UUID CLIENT_ONE_ID = UUID.fromString("10000000-0000-0000-0000-000000000001");
     private static final UUID CLIENT_TWO_ID = UUID.fromString("10000000-0000-0000-0000-000000000002");
     private static final UUID ADMIN_ID = UUID.fromString("10000000-0000-0000-0000-000000000003");
+    private static final String MOVE = "/api/{role}/delivery-packages/{id}/move";
+    private static final String TARGETS = "/api/{role}/delivery-requests/{id}/move-targets";
+    private static final String APPEND = "/api/{role}/delivery-requests/{id}/packages";
+    private static final String NEW_PICKUP = """
+            {"expectedVersion":0,
+             "pickup":{"label":"Dépôt Est","query":"Dépôt Est, Antananarivo","latitude":-18.89,"longitude":47.55},
+             "pickupTime":"08:15","pickupContact":"0381415216","pickupNote":"Portail bleu"}
+            """;
 
     @Autowired
     private MockMvc mockMvc;
@@ -403,6 +412,153 @@ class DeliveryRequestApiIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"expectedVersion\":0,\"requestedDate\":\"2099-08-25\"}"))
                 .andExpect(status().isConflict());
+        mockMvc.perform(post(MOVE, "client", packageId).with(client(CLIENT_ONE_ID))
+                        .contentType(MediaType.APPLICATION_JSON).content(NEW_PICKUP))
+                .andExpect(status().isConflict());
+        mockMvc.perform(post(APPEND, "admin", created.get("id").asText()).with(admin())
+                        .contentType(MediaType.APPLICATION_JSON).content(appendJson(0, false)))
+                .andExpect(status().isConflict());
+    }
+
+    @Test
+    void splitsOneParcelThenMergesItBackWithoutLosingItsIdentityOrConsumingCapacity() throws Exception {
+        jdbcTemplate.update("UPDATE operational_settings SET daily_package_limit = 2 WHERE id = 1");
+        var source = createSinglePackage(true);
+        String sourceId = source.get("id").asText();
+        String packageId = source.get("packages").get(0).get("id").asText();
+        UUID parcel = UUID.fromString(packageId);
+        jdbcTemplate.update("""
+                UPDATE delivery_package SET final_delivery_fee_ariary = 1234,
+                    delivery_fee_override_reason = 'Accord', delivery_fee_overridden_at = CURRENT_TIMESTAMP,
+                    delivery_fee_overridden_by_account_id = ? WHERE id = ?
+                """, ADMIN_ID, parcel);
+        String snapshot = """
+                SELECT priority_at, created_at, delivery_fee_ariary, final_delivery_fee_ariary,
+                    delivery_fee_overridden_by_account_id, delivery_fee_overridden_at
+                FROM delivery_package WHERE id = ?
+                """;
+        var initial = jdbcTemplate.queryForMap(snapshot, parcel);
+        var split = mockMvc.perform(post(MOVE, "client", packageId).with(client(CLIENT_ONE_ID))
+                        .contentType(MediaType.APPLICATION_JSON).content(NEW_PICKUP))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.ownerAccountId").value(CLIENT_ONE_ID.toString()))
+                .andExpect(jsonPath("$.requestedDate").value("2099-08-24"))
+                .andExpect(jsonPath("$.pickup.label").value("Dépôt Est"))
+                .andExpect(jsonPath("$.pickupTime").value("08:15:00"))
+                .andExpect(jsonPath("$.pickupContact").value("0381415216"))
+                .andExpect(jsonPath("$.pickupNote").value("Portail bleu"))
+                .andExpect(jsonPath("$.packages.length()").value(1))
+                .andExpect(jsonPath("$.packages[0].id").value(packageId))
+                .andExpect(jsonPath("$.packages[0].version").value(1))
+                .andExpect(jsonPath("$.packages[0].finalDeliveryFeeAriary").value(1234)).andReturn();
+        assertThat(objectMapper.readTree(split.getResponse().getContentAsString()).get("id").asText()).isNotEqualTo(sourceId);
+        mockMvc.perform(get("/api/client/delivery-requests/{id}", sourceId).with(client(CLIENT_ONE_ID)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.version").value(1))
+                .andExpect(jsonPath("$.pickup.label").value("Boutique Analakely"))
+                .andExpect(jsonPath("$.packages.length()").value(1))
+                .andExpect(jsonPath("$.packages[0].recipientName").value("Soa"));
+
+        // A stale source or destination must not silently accept another administrator's change.
+        for (String stale : new String[]{moveJson(0, sourceId, 1), moveJson(1, sourceId, 0)}) {
+            mockMvc.perform(post(MOVE, "admin", packageId).with(admin())
+                            .contentType(MediaType.APPLICATION_JSON).content(stale))
+                    .andExpect(status().isConflict());
+        }
+        mockMvc.perform(post(MOVE, "admin", packageId).with(admin())
+                        .contentType(MediaType.APPLICATION_JSON).content(moveJson(1, sourceId, 1)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.id").value(sourceId))
+                .andExpect(jsonPath("$.version").value(2))
+                .andExpect(jsonPath("$.pickup.label").value("Boutique Analakely"))
+                .andExpect(jsonPath("$.packages.length()").value(2))
+                .andExpect(jsonPath("$.packages[1].id").value(packageId))
+                .andExpect(jsonPath("$.packages[1].deliveryFeeOverrideReason").value("Accord"));
+        assertThat(jdbcTemplate.queryForMap(snapshot, parcel)).isEqualTo(initial);
+        mockMvc.perform(get("/api/client/delivery-requests").with(client(CLIENT_ONE_ID)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].id").value(sourceId));
+        mockMvc.perform(get("/api/admin/queue").param("date", "2099-08-24").with(admin()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.stats.pendingRequestCount").value(1))
+                .andExpect(jsonPath("$.stats.pendingPackageCount").value(2));
+    }
+
+    @Test
+    void exposesAndAcceptsOnlyAnotherPendingRequestOfTheSameOwnerAndDay() throws Exception {
+        var source = createSinglePackage(false);
+        String sourceId = source.get("id").asText();
+        String packageId = source.get("packages").get(0).get("id").asText();
+        String valid = createSinglePackage(false).get("id").asText();
+        String otherSeller = createRequestId(CLIENT_TWO_ID, "2099-08-24");
+        String otherDay = createRequestId(CLIENT_ONE_ID, "2099-08-25");
+        mockMvc.perform(get(TARGETS, "client", sourceId).with(client(CLIENT_TWO_ID)))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(get(TARGETS, "admin", sourceId).with(client(CLIENT_ONE_ID)))
+                .andExpect(status().isForbidden());
+        for (String role : new String[]{"admin", "client"}) {
+            var actor = role.equals("admin") ? admin() : client(CLIENT_ONE_ID);
+            mockMvc.perform(get(TARGETS, role, sourceId).with(actor))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1))
+                    .andExpect(jsonPath("$[0].id").value(valid));
+            mockMvc.perform(post(MOVE, role, packageId).with(actor)
+                            .contentType(MediaType.APPLICATION_JSON).content(moveJson(0, otherSeller, 0)))
+                    .andExpect(status().isNotFound());
+        }
+        mockMvc.perform(post(MOVE, "client", packageId).with(client(CLIENT_TWO_ID))
+                        .contentType(MediaType.APPLICATION_JSON).content(NEW_PICKUP))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(post(APPEND, "client", sourceId).with(client(CLIENT_TWO_ID))
+                        .contentType(MediaType.APPLICATION_JSON).content(appendJson(0, false)))
+                .andExpect(status().isNotFound());
+        for (String invalid : new String[]{moveJson(0, sourceId, 0), moveJson(0, otherDay, 0),
+                "{\"expectedVersion\":0}", NEW_PICKUP.replace("\"expectedVersion\":0",
+                        "\"expectedVersion\":0,\"targetRequestId\":\"" + valid + "\",\"targetRequestVersion\":0")}) {
+            mockMvc.perform(post(MOVE, "client", packageId).with(client(CLIENT_ONE_ID))
+                            .contentType(MediaType.APPLICATION_JSON).content(invalid))
+                    .andExpect(status().isBadRequest());
+        }
+        mockMvc.perform(post(MOVE, "client", packageId).with(client(CLIENT_ONE_ID))
+                        .contentType(MediaType.APPLICATION_JSON).content(moveJson(0, valid, 0)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.id").value(valid))
+                .andExpect(jsonPath("$.packages[1].id").value(packageId));
+    }
+
+    @Test
+    void addsToAnExistingRequestWithCurrentPricingVersionProtectionAndTheDailyQuota() throws Exception {
+        jdbcTemplate.update("UPDATE operational_settings SET daily_package_limit = 3 WHERE id = 1");
+        var source = createSinglePackage(false);
+        String requestId = source.get("id").asText();
+        long expectedFee = source.get("packages").get(0).get("finalDeliveryFeeAriary").asLong();
+        mockMvc.perform(post(APPEND, "client", requestId).with(client(CLIENT_ONE_ID))
+                        .contentType(MediaType.APPLICATION_JSON).content(appendJson(0, true)))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(post(APPEND, "client", requestId).with(client(CLIENT_ONE_ID))
+                        .contentType(MediaType.APPLICATION_JSON).content(appendJson(0, false)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.id").value(requestId))
+                .andExpect(jsonPath("$.version").value(1))
+                .andExpect(jsonPath("$.packages.length()").value(2))
+                .andExpect(jsonPath("$.packages[1].sequenceNumber").value(2))
+                .andExpect(jsonPath("$.packages[1].recipientName").value("Tiana"))
+                .andExpect(jsonPath("$.packages[1].calculatedDeliveryFeeAriary").value(expectedFee))
+                .andExpect(jsonPath("$.packages[1].finalDeliveryFeeAriary").value(expectedFee))
+                .andExpect(jsonPath("$.packages[1].deliveryComment").value("Appeler avant"))
+                .andExpect(jsonPath("$.packages[1].collectDeliveryFeeFromSeller").value(true));
+        mockMvc.perform(post(APPEND, "admin", requestId).with(admin())
+                        .contentType(MediaType.APPLICATION_JSON).content(appendJson(0, true)))
+                .andExpect(status().isConflict());
+        mockMvc.perform(post(APPEND, "admin", requestId).with(admin())
+                        .contentType(MediaType.APPLICATION_JSON).content(appendJson(1, true)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.version").value(2))
+                .andExpect(jsonPath("$.packages[2].finalDeliveryFeeAriary").value(1234))
+                .andExpect(jsonPath("$.packages[2].deliveryFeeOverrideReason").value("Accord vendeur"));
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM delivery_fee_change_event WHERE actor_account_id = ? AND change_mode = 'MANUAL'
+                """, Integer.class, ADMIN_ID)).isEqualTo(1);
+        mockMvc.perform(post(APPEND, "client", requestId).with(client(CLIENT_ONE_ID))
+                        .contentType(MediaType.APPLICATION_JSON).content(appendJson(2, false)))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("DAILY_CAPACITY_EXCEEDED"))
+                .andExpect(jsonPath("$.current").value(3)).andExpect(jsonPath("$.excess").value(1));
+        mockMvc.perform(get("/api/client/delivery-requests/{id}", requestId).with(client(CLIENT_ONE_ID)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.version").value(2))
+                .andExpect(jsonPath("$.packages.length()").value(3));
     }
 
     @Test
@@ -471,6 +627,12 @@ class DeliveryRequestApiIntegrationTest {
                         .with(client(CLIENT_ONE_ID)).contentType(MediaType.APPLICATION_JSON).content(body))
                 .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString());
         String packageId = first.get("packages").get(0).get("id").asText();
+        mockMvc.perform(post(APPEND, "client", first.get("id").asText()).with(client(CLIENT_ONE_ID))
+                        .contentType(MediaType.APPLICATION_JSON).content(appendJson(0, false)))
+                .andExpect(status().isConflict());
+        mockMvc.perform(post(MOVE, "admin", packageId).with(admin())
+                        .contentType(MediaType.APPLICATION_JSON).content(NEW_PICKUP))
+                .andExpect(status().isConflict());
         mockMvc.perform(put("/api/client/delivery-packages/{id}", packageId).with(client(CLIENT_ONE_ID))
                         .contentType(MediaType.APPLICATION_JSON).content(updateJson(0)
                                 .replace("\"desiredDeliveryTime\":\"13:00\",\"desiredDeliveryEndTime\":\"18:00\",\"deliveryTimePreference\":\"CUSTOM\"",
@@ -523,6 +685,58 @@ class DeliveryRequestApiIntegrationTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.packages.length()").value(1));
         mockMvc.perform(get("/api/admin/manual-dispatch-drafts/active").param("date", "2099-08-25").with(admin()))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.packages.length()").value(2));
+    }
+
+    @Test
+    void movingAndAddingParcelsRefreshesTheOpenDraftAndItsPickupGroups() throws Exception {
+        var source = createSinglePackage(true);
+        String packageId = source.get("packages").get(0).get("id").asText();
+        UUID courier = UUID.randomUUID();
+        jdbcTemplate.update("""
+                INSERT INTO courier_profile(id,name,active,vehicle_type,default_departure_time,
+                    departure_location_label,departure_latitude,departure_longitude)
+                VALUES (?,'Livreur test',TRUE,'MOTO','06:00','Depart',-18.9,47.5)
+                """, courier);
+        createManualDraft("2099-08-24", courier, "split-draft");
+        var split = objectMapper.readTree(mockMvc.perform(post(MOVE, "admin", packageId).with(admin())
+                        .contentType(MediaType.APPLICATION_JSON).content(NEW_PICKUP))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+        String requestId = split.get("id").asText();
+        mockMvc.perform(post(APPEND, "client", requestId).with(client(CLIENT_ONE_ID))
+                        .contentType(MediaType.APPLICATION_JSON).content(appendJson(split.get("version").asLong(), false)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.packages.length()").value(2));
+        mockMvc.perform(get("/api/admin/manual-dispatch-drafts/active").param("date", "2099-08-24").with(admin()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.version").value(2))
+                .andExpect(jsonPath("$.pickups.length()").value(2))
+                .andExpect(jsonPath("$.packages.length()").value(3))
+                .andExpect(jsonPath("$.packages[?(@.packageId == '" + packageId + "')].deliveryRequestId")
+                        .value(requestId))
+                .andExpect(jsonPath("$.packages[?(@.recipientName == 'Tiana')].pickupNote").value("Portail bleu"));
+    }
+
+    private String createRequestId(UUID owner, String date) throws Exception {
+        return objectMapper.readTree(mockMvc.perform(post("/api/client/delivery-requests").with(client(owner))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(requestJson(false, false).replace("2099-08-24", date)))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString()).get("id").asText();
+    }
+
+    private String moveJson(long packageVersion, String targetId, long targetVersion) {
+        return """
+                {"expectedVersion":%d,"targetRequestId":"%s","targetRequestVersion":%d}
+                """.formatted(packageVersion, targetId, targetVersion);
+    }
+
+    private String appendJson(long version, boolean manualFee) {
+        return """
+                {"expectedVersion":%d,"packageInput":{
+                  "recipientName":"Tiana","faritra":true,"contact":"0381415216",
+                  "destination":{"label":"Ampasampito","query":"Ampasampito, Antananarivo",
+                     "latitude":-18.8957,"longitude":47.5458},
+                  "amountToCollectAriary":12000,"mobileMoneyPaid":false,
+                  "deliveryComment":"Appeler avant","collectDeliveryFeeFromSeller":true%s}}
+                """.formatted(version,
+                        manualFee ? ",\"manualDeliveryFeeAriary\":1234,\"manualDeliveryFeeReason\":\"Accord vendeur\"" : "");
     }
 
     private void createManualDraft(String date, UUID courier, String key) throws Exception {

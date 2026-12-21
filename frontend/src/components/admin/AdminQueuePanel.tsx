@@ -1,12 +1,15 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import {
+  ArrowRightLeft,
   Ban,
   CalendarDays,
   CircleDollarSign,
   Clock3,
+  CheckCircle2,
   Filter,
   MapPin,
   PackageOpen,
+  PackagePlus,
   Phone,
   Pencil,
   CalendarClock,
@@ -21,6 +24,7 @@ import { formatOneHourWindow } from '../../deliveryWindows'
 import { ConfirmDialog } from '../ConfirmDialog'
 import { Button } from '../Button'
 import { ExistingPackageActions, type EditablePackageContext } from '../ExistingPackageActions'
+import { canManageRequestPackages, RequestPackageDialog, type RequestPackageAction } from '../RequestPackageDialog'
 import { AdminPickupDetailsDialog } from './AdminPickupDetailsDialog'
 import {
   antananarivoToday,
@@ -65,6 +69,8 @@ export function AdminQueuePanel({
   const [cancelling, setCancelling] = useState(false)
   const [actionError, setActionError] = useState<string>()
   const [packageAction, setPackageAction] = useState<EditablePackageContext>()
+  const [requestAction, setRequestAction] = useState<RequestPackageAction>()
+  const [success, setSuccess] = useState<string>()
   const [pickupToEdit, setPickupToEdit] = useState<DeliveryRequest>()
   const pendingPackages = requests.flatMap((request) => request.packages)
     .filter((deliveryPackage) => deliveryPackage.status === 'PENDING' && !deliveryPackage.finalOutcome)
@@ -100,6 +106,7 @@ export function AdminQueuePanel({
     if (!packageToCancel) return
     setCancelling(true)
     setActionError(undefined)
+    setSuccess(undefined)
     try {
       await onCancelPackage(packageToCancel)
       setPackageToCancel(undefined)
@@ -109,6 +116,12 @@ export function AdminQueuePanel({
     } finally {
       setCancelling(false)
     }
+  }
+
+  function openRequestAction(action: RequestPackageAction) {
+    setSuccess(undefined)
+    setActionError(undefined)
+    setRequestAction(action)
   }
 
   return (
@@ -153,6 +166,7 @@ export function AdminQueuePanel({
       </form>
 
       {actionError && <div className="admin-callout admin-callout--error" role="alert"><Ban aria-hidden="true" /><div><strong>Annulation impossible</strong><span>{actionError}</span></div></div>}
+      {success && <div className="admin-callout" role="status"><CheckCircle2 aria-hidden="true" /><span>{success}</span></div>}
 
       {!busy || requests.length > 0 ? (
         <div className="admin-stats" aria-label="Situation globale des livraisons en attente">
@@ -183,7 +197,9 @@ export function AdminQueuePanel({
           </div>
 
           <div className="admin-request-list">
-            {requests.map((request) => (
+            {requests.map((request) => {
+              const canManage = canManageRequestPackages(request, today)
+              return (
               <article className="admin-request-card" key={request.id}>
                 <header>
                   <div className="admin-request-card__identity">
@@ -209,6 +225,11 @@ export function AdminQueuePanel({
                   <div><small>Point de retrait{request.pickupTime ? ` · ${request.pickupTime.slice(0, 5)}` : ''}</small><strong>{locationLabel(request.pickup)}</strong>
                     {request.pickupContact && <small>{request.pickupContact}</small>}{request.pickupNote && <small>{request.pickupNote}</small>}</div>
                   {accessToken && <Button tone="admin" variant="secondary" size="small" onClick={() => setPickupToEdit(request)}><Pencil aria-hidden="true" />Consignes</Button>}
+                  {accessToken && canManage && (
+                    <Button tone="admin" size="small" disabled={busy} onClick={() => openRequestAction({ request })}>
+                      <PackagePlus aria-hidden="true" />Ajouter un colis
+                    </Button>
+                  )}
                 </div>
 
                 <div className="admin-package-table" role="table" aria-label={`Colis de ${request.ownerDisplayName}`}>
@@ -244,6 +265,9 @@ export function AdminQueuePanel({
                           {deliveryPackage.canEdit && accessToken && <>
                             <button className="admin-table-action" type="button" aria-label={`Modifier le colis de ${deliveryPackage.recipientName}`} title="Modifier"
                               onClick={() => setPackageAction({ item: deliveryPackage, ownerAccountId: request.ownerAccountId, requestedDate: request.requestedDate, requestKind: request.requestKind, action: 'EDIT' })}><Pencil aria-hidden="true" /></button>
+                            {canManage && <button className="admin-table-action" type="button" disabled={busy}
+                              aria-label={`Déplacer le colis de ${deliveryPackage.recipientName}`} title="Déplacer vers une autre demande"
+                              onClick={() => openRequestAction({ request, item: deliveryPackage })}><ArrowRightLeft aria-hidden="true" /></button>}
                             <button className="admin-table-action" type="button" aria-label={`Reprogrammer le colis de ${deliveryPackage.recipientName}`} title="Reprogrammer"
                               onClick={() => setPackageAction({ item: deliveryPackage, ownerAccountId: request.ownerAccountId, requestedDate: request.requestedDate, requestKind: request.requestKind, action: 'RESCHEDULE' })}><CalendarClock aria-hidden="true" /></button>
                           </>}
@@ -260,12 +284,15 @@ export function AdminQueuePanel({
                   })}
                 </div>
               </article>
-            ))}
+              )
+            })}
           </div>
         </>
       )}
 
       {packageAction && accessToken && <ExistingPackageActions context={packageAction} accessToken={accessToken} administration onSaved={onReload} onClose={() => setPackageAction(undefined)} />}
+      {requestAction && accessToken && <RequestPackageDialog context={requestAction} accessToken={accessToken} administration
+        onClose={() => setRequestAction(undefined)} onSaved={(message) => { setRequestAction(undefined); setSuccess(message); onReload() }} />}
       {pickupToEdit && accessToken && <AdminPickupDetailsDialog request={pickupToEdit} accessToken={accessToken} onSaved={onReload} onClose={() => setPickupToEdit(undefined)} />}
       {packageToCancel && (
         <ConfirmDialog

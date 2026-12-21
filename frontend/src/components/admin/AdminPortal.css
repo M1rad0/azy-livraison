@@ -698,6 +698,8 @@
 
 .admin-pickup-summary > div { flex: 1 1 12rem; min-width: 0; overflow-wrap: anywhere; }
 .admin-pickup-summary > button { margin-left: auto; flex: 0 0 auto; }
+.admin-pickup-summary > button + button { margin-left: 0; }
+.admin-pickup-summary > button svg { height: 1rem; }
 
 .admin-package-table {
   min-width: 0;
@@ -708,7 +710,7 @@
 
 .admin-package-row {
   display: grid;
-  grid-template-columns: minmax(150px, 1fr) minmax(210px, 1.4fr) minmax(110px, 0.75fr) minmax(110px, 0.65fr) minmax(120px, 0.8fr) minmax(110px, 0.7fr) 120px;
+  grid-template-columns: minmax(150px, 1fr) minmax(210px, 1.4fr) minmax(110px, 0.75fr) minmax(110px, 0.65fr) minmax(120px, 0.8fr) minmax(110px, 0.7fr) 9.5rem;
   align-items: center;
   min-width: 1058px;
   border-top: 1px solid #edf1f4;

@@ -27,6 +27,18 @@ import jakarta.validation.Valid;
 @RequestMapping("/api/admin")
 public class AdminDeliveryRequestController {
 
+    @GetMapping("/delivery-requests/{id}/move-targets")
+    public List<DeliveryRequestResponse> moveTargets(@PathVariable UUID id) {
+        return service.moveTargets(id, null);
+    }
+
+    @PostMapping("/delivery-requests/{id}/packages")
+    public DeliveryRequestResponse addPackage(@PathVariable UUID id,
+            @Valid @RequestBody AddDeliveryPackageRequest request, @AuthenticationPrincipal Jwt jwt) {
+        UUID actor = UUID.fromString(jwt.getClaimAsString("accountId"));
+        return service.addPackage(id, null, actor, request);
+    }
+
     @GetMapping("/delivery-requests/{id}")
     public DeliveryRequestResponse get(@PathVariable UUID id) {
         return service.findForAdministration(id);
