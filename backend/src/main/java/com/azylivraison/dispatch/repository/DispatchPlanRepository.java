@@ -769,7 +769,8 @@ public class DispatchPlanRepository {
             DispatchPlanRecord plan,
             UUID actorAccountId,
             String reason,
-            Instant now) {
+            Instant now,
+            boolean reopenAdmissions) {
         List<UUID> requestIds = jdbcTemplate.query("""
                 SELECT DISTINCT delivery_request_id
                 FROM delivery_package
@@ -817,9 +818,10 @@ public class DispatchPlanRepository {
         int reopened = jdbcTemplate.update("""
                 UPDATE delivery_operation_day
                 SET status = 'OPEN', dispatch_plan_id = NULL,
+                    admissions_closed_at = CASE WHEN ? THEN NULL ELSE admissions_closed_at END,
                     version = version + 1, updated_at = ?
                 WHERE service_date = ? AND status = 'DISPATCHED' AND dispatch_plan_id = ?
-                """, timestamp(now), plan.serviceDate(), plan.id());
+                """, reopenAdmissions, timestamp(now), plan.serviceDate(), plan.id());
         if (reopened != 1) {
             throw new DispatchConflictException("La journée n'est plus liée à ce plan.");
         }
