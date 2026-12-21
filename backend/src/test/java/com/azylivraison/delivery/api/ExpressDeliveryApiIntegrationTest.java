@@ -288,6 +288,53 @@ class ExpressDeliveryApiIntegrationTest {
     }
 
     @Test
+    void anExpressPostponementCanBeSentBackAfterClosureWithoutChangingItsOriginalReport() throws Exception {
+        var creation = mockMvc.perform(post("/api/admin/clients/{id}/delivery-requests", CLIENT_ID)
+                        .with(admin()).contentType(MediaType.APPLICATION_JSON).content(expressRequestJson()))
+                .andExpect(status().isCreated()).andReturn();
+        var request = objectMapper.readTree(creation.getResponse().getContentAsString());
+        String date = request.get("requestedDate").asText();
+        String packageId = request.get("packages").get(0).get("id").asText();
+        mockMvc.perform(post("/api/admin/express-deliveries/{id}/confirm", request.get("id").asText())
+                        .with(admin()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"courierIds\":[\"" + COURIER_ID + "\"],\"version\":0}"))
+                .andExpect(status().isOk());
+        mockMvc.perform(put("/api/admin/delivery-days/{date}/packages/{id}/outcome", date, packageId)
+                        .with(admin()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"outcome\":\"POSTPONED\",\"note\":\"Adresse à vérifier\",\"version\":1}"))
+                .andExpect(status().isOk());
+        mockMvc.perform(post("/api/admin/delivery-days/{date}/clients/{id}/close", date, CLIENT_ID)
+                        .with(admin()).contentType(MediaType.APPLICATION_JSON).content("{\"version\":0}"))
+                .andExpect(status().isOk());
+        mockMvc.perform(post("/api/admin/delivery-days/{date}/close", date)
+                        .with(admin()).contentType(MediaType.APPLICATION_JSON).content("{\"version\":1}"))
+                .andExpect(status().isOk());
+        var report = objectMapper.readTree(mockMvc.perform(get("/api/client/reports/{date}", date).with(client()))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+        mockMvc.perform(put("/api/admin/delivery-days/{date}/packages/{id}/follow-up", date, packageId)
+                        .with(admin()).contentType(MediaType.APPLICATION_JSON).content("""
+                                {"target":"RETURN_TO_SENDER","version":2,"reportClosed":true,
+                                 "holderCourierId":"%s"}
+                                """.formatted(COURIER_ID)))
+                .andExpect(status().isNoContent());
+        mockMvc.perform(get("/api/admin/delivery-packages/returns").with(admin()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].package.requestKind").value("EXPRESS"))
+                .andExpect(jsonPath("$[0].package.followUpCourierId").value(COURIER_ID.toString()))
+                .andExpect(jsonPath("$[0].package.finalOutcome").value("POSTPONED"));
+        mockMvc.perform(post("/api/admin/delivery-days/{date}/packages/{id}/return-completed", date, packageId)
+                        .with(admin()).contentType(MediaType.APPLICATION_JSON).content("{\"version\":3}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.packages[0].followUpReturnCompletedAt").exists())
+                .andExpect(jsonPath("$.packages[0].returnCompletedAt").doesNotExist())
+                .andExpect(jsonPath("$.packages[0].outcomeNote").value("Adresse à vérifier"))
+                .andExpect(jsonPath("$.totals.deliveryFeesAriary").value(0));
+        var after = objectMapper.readTree(mockMvc.perform(get("/api/client/reports/{date}", date).with(client()))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+        assertThat(after).isEqualTo(report);
+    }
+
+    @Test
     void processesAndClosesAnExpressOnlyDayWithoutCreatingANormalDispatch() throws Exception {
         jdbcTemplate.update(
                 "UPDATE client_profile SET express_delivery_enabled = TRUE WHERE account_id = ?", CLIENT_ID);

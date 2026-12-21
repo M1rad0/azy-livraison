@@ -9,6 +9,7 @@ export function ConfirmDialog({
   confirmLabel,
   cancelLabel = 'Annuler',
   busy = false,
+  confirmDisabled = false,
   danger = false,
   onConfirm,
   onClose,
@@ -18,6 +19,7 @@ export function ConfirmDialog({
   confirmLabel: string
   cancelLabel?: string
   busy?: boolean
+  confirmDisabled?: boolean
   danger?: boolean
   onConfirm: () => void
   onClose: () => void
@@ -26,7 +28,7 @@ export function ConfirmDialog({
 
   useEffect(() => {
     const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !busy) onClose()
+      if (event.key === 'Escape' && !event.defaultPrevented && !busy) onClose()
     }
     window.addEventListener('keydown', closeOnEscape)
     return () => window.removeEventListener('keydown', closeOnEscape)
@@ -45,7 +47,7 @@ export function ConfirmDialog({
         <div className="confirm-dialog__content">{children}</div>
         <footer>
           <Button variant="secondary" disabled={busy} onClick={onClose}>{cancelLabel}</Button>
-          <Button variant={danger ? 'danger' : 'primary'} disabled={busy} onClick={onConfirm}>{busy ? 'Enregistrement…' : confirmLabel}</Button>
+          <Button variant={danger ? 'danger' : 'primary'} disabled={busy || confirmDisabled} onClick={onConfirm}>{busy ? 'Enregistrement…' : confirmLabel}</Button>
         </footer>
       </section>
     </div>,

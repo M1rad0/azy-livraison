@@ -336,7 +336,9 @@ public class DailyReportService {
     private PackageLine packageLine(
             DailyPackageRecord deliveryPackage,
             Map<UUID, SuccessorDetails> successors) {
-        SuccessorDetails successor = successors.get(deliveryPackage.packageId());
+        boolean postponed = deliveryPackage.finalOutcome() == DeliveryPackageOutcome.POSTPONED;
+        SuccessorDetails successor = postponed ? successors.get(deliveryPackage.packageId()) : null;
+        UUID replacementId = postponed ? deliveryPackage.carriedForwardToPackageId() : null;
         return new PackageLine(
                 deliveryPackage.packageId(),
                 deliveryPackage.deliveryRequestId(),
@@ -363,7 +365,7 @@ public class DailyReportService {
                 deliveryPackage.outcomeNote(),
                 deliveryPackage.returnCompletedAt() != null,
                 deliveryPackage.returnCompletedAt(),
-                successor == null ? deliveryPackage.carriedForwardToPackageId() : successor.packageId(),
+                successor == null ? replacementId : successor.packageId(),
                 successor == null ? null : successor.requestedDate(),
                 successor == null ? null : successor.pickupLabel(),
                 requestedWindow(deliveryPackage), deliveryPackage.deliveryComment());

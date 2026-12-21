@@ -1,4 +1,4 @@
-import type { ConfirmedLocation, DeliveryPackageStatus, DeliveryRequestStatus, DispatchStatus, VehicleType } from '../../api/admin'
+import type { ConfirmedLocation, DeliveryPackageStatus, DeliveryRequestStatus, DispatchStatus, PostponedPackage, VehicleType } from '../../api/admin'
 import type { Location } from '../../api/csvImports'
 
 export function antananarivoToday() {
@@ -39,6 +39,15 @@ export function locationLabel(location?: ConfirmedLocation | Location) {
     ?? query
     ?? location?.label
     ?? 'Lieu non renseigné'
+}
+
+/** The collector may have handed the parcel to another courier before the delivery attempt. */
+export function suggestedPackageHolder(item: PostponedPackage) {
+  const parcel = item.package
+  if (parcel.followUpCourierId) return { id: parcel.followUpCourierId, name: parcel.followUpCourierName }
+  if (parcel.actualCourierId) return { id: parcel.actualCourierId, name: parcel.actualCourierName }
+  if (item.suggestedHolderCourierId) return { id: item.suggestedHolderCourierId, name: item.suggestedHolderCourierName }
+  return { id: parcel.distributorCourierId ?? '', name: parcel.distributorCourierName }
 }
 
 export function formatDate(date: string) {

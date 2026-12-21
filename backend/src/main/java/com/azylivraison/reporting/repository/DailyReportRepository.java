@@ -13,6 +13,7 @@ import java.util.UUID;
 import com.azylivraison.dailyworkflow.domain.DailyPackageRecord;
 import com.azylivraison.dailyworkflow.domain.OperationDay;
 import com.azylivraison.dailyworkflow.repository.DailyWorkflowRepository;
+import com.azylivraison.delivery.domain.DeliveryPackageOutcome;
 import com.azylivraison.delivery.domain.DeliveryRequestKind;
 
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
@@ -74,6 +75,8 @@ public class DailyReportRepository {
                 .map(DailyPackageRecord::ownerAccountId)
                 .collect(java.util.stream.Collectors.toCollection(LinkedHashSet::new));
         Set<UUID> sourcePackageIds = packages.stream()
+                // A return rescheduled only in follow-up has no successor in the original report or its identity.
+                .filter(deliveryPackage -> deliveryPackage.finalOutcome() == DeliveryPackageOutcome.POSTPONED)
                 .filter(deliveryPackage -> deliveryPackage.carriedForwardToPackageId() != null)
                 .map(DailyPackageRecord::packageId)
                 .collect(java.util.stream.Collectors.toCollection(LinkedHashSet::new));

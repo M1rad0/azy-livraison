@@ -793,6 +793,59 @@ describe('AdminDailyOperationsPanel', () => {
     expect(fetchMock).toHaveBeenCalledTimes(3)
   })
 
+  it('conserve le statut du rapport clôturé tout en affichant le report opérationnel', async () => {
+    const day = dayFixture({ ...packageFixture, finalOutcome: 'RETURN_TO_SENDER', finalState: true,
+      actualCourierId: 'courier-1', actualCourierName: 'Hery', chargedDeliveryFeeAriary: 3_000,
+      followUpOutcome: 'POSTPONED', followUpCourierName: 'Tiana' })
+    vi.stubGlobal('fetch', dayFetch({ ...day, status: 'CLOSED', closureRevision: 1 }))
+    render(<AdminDailyOperationsPanel accessToken="admin-token" date={day.serviceDate} couriers={couriers}
+      onDateChange={vi.fn()} onOpenDispatch={vi.fn()} onChanged={vi.fn()} />)
+    const row = (await screen.findByText('Suivi : Reporté')).closest('article')!
+    expect(row).toHaveTextContent('À retourner')
+    expect(row).toHaveTextContent('Livreur du suivi : Tiana')
+    expect(row).toHaveTextContent('À reprogrammer dans l’onglet Reportés')
+    expect(row).not.toHaveTextContent('Retour en attente')
+    expect(row).not.toHaveTextContent('Réalisé par : Hery')
+    expect(within(row).queryByRole('button', { name: 'Retour effectué' })).not.toBeInTheDocument()
+  })
+
+  it('permet de confirmer le retour opérationnel d’un report clôturé sans changer son état d’origine', async () => {
+    const parcel: DailyOperationPackage = { ...packageFixture, finalOutcome: 'POSTPONED', finalState: true,
+      followUpOutcome: 'RETURN_TO_SENDER', followUpCourierId: 'courier-2', followUpCourierName: 'Tiana' }
+    const day: DailyOperation = { ...dayFixture(parcel), status: 'CLOSED', closureRevision: 1 }
+    const fetchMock = vi.fn().mockImplementation((input: string) => {
+      if (input.endsWith('/return-completed')) return Promise.resolve(jsonResponse({ ...day, packages: [{
+        ...parcel, followUpReturnCompletedAt: '2026-08-27T09:00:00Z', version: 3,
+      }] }))
+      return Promise.resolve(jsonResponse(input.endsWith('/client-closures') ? closureFixture(day) : day))
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    render(<AdminDailyOperationsPanel accessToken="admin-token" date={day.serviceDate} couriers={couriers}
+      onDateChange={vi.fn()} onOpenDispatch={vi.fn()} onChanged={vi.fn()} />)
+    const row = (await screen.findByText('Suivi : À retourner')).closest('article')!
+    expect(row).toHaveTextContent('Reporté')
+    expect(row).toHaveTextContent('Retour en attente')
+    expect(row).not.toHaveTextContent('À reprogrammer')
+    fireEvent.click(within(row).getByRole('button', { name: 'Retour effectué' }))
+    expect(await screen.findByText('Remis à l’expéditeur')).toBeInTheDocument()
+    expect(fetchMock).toHaveBeenCalledWith('/api/admin/delivery-days/2026-08-24/packages/package-1/return-completed',
+      expect.objectContaining({ method: 'POST', body: JSON.stringify({ version: 2 }) }))
+    expect(within(row).queryByRole('button', { name: 'Retour effectué' })).not.toBeInTheDocument()
+    expect(row).toHaveTextContent('Reporté')
+  })
+
+  it('ne propose plus de reclasser un colis déjà rendu au vendeur, même avant clôture', async () => {
+    const day = dayFixture({ ...packageFixture, finalOutcome: 'RETURN_TO_SENDER', finalState: true,
+      actualCourierId: 'courier-1', actualCourierName: 'Hery', actualCollectedAriary: 0,
+      returnCompletedAt: '2026-08-24T15:00:00Z' })
+    vi.stubGlobal('fetch', dayFetch(day))
+    render(<AdminDailyOperationsPanel accessToken="admin-token" date={day.serviceDate} couriers={couriers}
+      onDateChange={vi.fn()} onOpenDispatch={vi.fn()} onChanged={vi.fn()} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Modifier' }))
+    expect(screen.getByRole('radio', { name: /^Reporté/ })).toBeDisabled()
+    expect(screen.getByRole('radio', { name: /^À retourner/ })).toBeChecked()
+  })
+
   it('laisse confirmer le retour physique après la clôture du client', async () => {
     const returnedPackage = {
       ...packageFixture,

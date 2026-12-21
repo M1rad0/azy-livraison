@@ -99,6 +99,17 @@ public class AdminDailyWorkflowController {
                 accountId(jwt)));
     }
 
+    @PutMapping("/delivery-days/{serviceDate}/packages/{packageId}/follow-up")
+    public ResponseEntity<Void> changeFollowUp(
+            @PathVariable @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate serviceDate,
+            @PathVariable UUID packageId,
+            @Valid @RequestBody ChangePackageFollowUpRequest request,
+            @AuthenticationPrincipal Jwt jwt) {
+        service.changeFollowUp(serviceDate, packageId, request.target(), request.holderCourierId(),
+                request.version(), request.reportClosed(), accountId(jwt));
+        return ResponseEntity.noContent().build();
+    }
+
     @PostMapping("/delivery-days/{serviceDate}/packages/{packageId}/return-completed")
     public DailyOperationResponse markReturnCompleted(
             @PathVariable @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate serviceDate,

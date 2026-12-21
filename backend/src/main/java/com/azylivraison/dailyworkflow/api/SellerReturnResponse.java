@@ -7,9 +7,9 @@ import com.azylivraison.dailyworkflow.repository.DailyWorkflowRepository.SellerR
 import com.fasterxml.jackson.annotation.JsonProperty;
 
 public record SellerReturnResponse(
-        LocalDate serviceDate, @JsonProperty("package") DailyPackageResponse deliveryPackage) {
+        LocalDate serviceDate, @JsonProperty("package") DailyPackageResponse deliveryPackage, boolean reportClosed) {
 
     static SellerReturnResponse from(SellerReturn item) {
-        return new SellerReturnResponse(item.serviceDate(), DailyPackageResponse.from(item.deliveryPackage()));
+        return new SellerReturnResponse(item.serviceDate(), DailyPackageResponse.from(item.deliveryPackage()), item.reportClosed());
     }
 }

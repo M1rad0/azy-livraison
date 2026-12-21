@@ -14,6 +14,7 @@ export type CourierWorkType = 'SALARIED' | 'RELIEF'
 export type DeliveryRequestStatus = 'PENDING' | 'PARTIALLY_DISPATCHED' | 'DISPATCHED' | 'CANCELLED'
 export type DeliveryPackageStatus = 'PENDING' | 'DISPATCHED' | 'UNASSIGNED'
 export type DeliveryPackageOutcome = 'DELIVERED' | 'CANCELLED' | 'POSTPONED' | 'RETURN_TO_SENDER' | 'OMITTED'
+export type PackageFollowUpOutcome = Extract<DeliveryPackageOutcome, 'POSTPONED' | 'RETURN_TO_SENDER'>
 export type DispatchStatus = 'GENERATING' | 'READY' | 'READY_WITH_WARNINGS' | 'FAILED' | 'CANCELLED' | 'SUPERSEDED'
 export type OperationDayStatus = 'OPEN' | 'DISPATCHING' | 'DISPATCHED' | 'CLOSED'
 export type ReportFormat = 'pdf' | 'xlsx'
@@ -521,6 +522,11 @@ export interface DailyOperationPackage {
   outcomeNote?: string | null
   outcomeRecordedAt?: string | null
   returnCompletedAt?: string | null
+  followUpOutcome?: PackageFollowUpOutcome | null
+  followUpCourierId?: string | null
+  followUpCourierName?: string | null
+  followUpCourierContact?: string | null
+  followUpReturnCompletedAt?: string | null
   carriedForwardFromPackageId?: string | null
   carriedForwardToPackageId?: string | null
   dispatchPlanId?: string | null
@@ -593,6 +599,7 @@ export interface CarryForwardResult {
 export interface DatedOperationPackage {
   serviceDate: string
   package: DailyOperationPackage
+  reportClosed?: boolean
 }
 
 export interface PostponedPackage extends DatedOperationPackage {
@@ -1312,6 +1319,19 @@ export function updateDeliveryPackageOutcome(
 ) {
   return adminRequest<DailyOperation>(
     `delivery-days/${encodeURIComponent(serviceDate)}/packages/${encodeURIComponent(packageId)}/outcome`,
+    accessToken,
+    jsonRequest('PUT', input),
+  )
+}
+
+export function changePackageFollowUp(
+  serviceDate: string,
+  packageId: string,
+  input: { target: PackageFollowUpOutcome; version: number; reportClosed: boolean; holderCourierId?: string },
+  accessToken: string,
+) {
+  return adminRequest<void>(
+    `delivery-days/${encodeURIComponent(serviceDate)}/packages/${encodeURIComponent(packageId)}/follow-up`,
     accessToken,
     jsonRequest('PUT', input),
   )

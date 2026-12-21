@@ -134,7 +134,12 @@ Dans **Administration → Retours**, les colis normaux et express **À retourner
 
 Le sous-onglet **En attente** reste ouvert par défaut. **Historique** liste en lecture seule les remises déjà confirmées, y compris celles des journées clôturées, de la plus récente à la plus ancienne. La date et l’heure de confirmation (Antananarivo) sont distinctes de la date de la journée d’origine. La recherche et la pagination portent sur l’ensemble de l’historique.
 
-Dans **Reportés**, l'action **Modifier et reprogrammer** reprend le formulaire complet du colis avant de créer sa nouvelle livraison normale. Le compte rendu d'origine, le tarif enregistré et la priorité restent conservés ; la date cible reste soumise à la capacité et aux verrous habituels. Le report simple reste disponible. L'option **Le colis est déjà avec nous** permet de confirmer son livreur détenteur : le dernier intervenant connu est proposé, en privilégiant le livreur réel puis l'affectation finale après échanges. Aucun nouveau retrait vendeur n'est créé pour ce colis. Le détenteur doit être présent dans les livreurs du nouveau dispatch ; s'il confie le colis à un autre livreur, la passation apparaît dans les échanges et les briefings.
+Tant qu'un colis n'a été ni remis au vendeur ni reprogrammé, **Retours → Reporter** et **Reportés → Passer en retour** permettent de changer de décision :
+
+- Avant clôture, reporter un retour corrige le compte rendu et annule les frais et l'encaissement de ce colis. L'opération inverse se fait dans **Compte rendu**. Le colis apparaît dans **Reportés** après clôture du vendeur ou de la journée.
+- Après clôture du vendeur ou de la journée, seul le suivi change. Le rapport, les frais et les caisses restent ceux du compte rendu clôturé. Un retour confirmé rejoint **Retours → Historique** et disparaît du briefing.
+
+Dans **Reportés**, l'action **Modifier et reprogrammer** reprend le formulaire complet du colis avant de créer sa nouvelle livraison normale. Le compte rendu d'origine, le tarif enregistré et la priorité restent conservés ; la date cible reste soumise à la capacité et aux verrous habituels. Le report simple reste disponible. Pour **Le colis est déjà avec nous** et **Passer en retour**, le détenteur confirmé le plus récemment est proposé, à défaut le livreur chargé de la livraison après les échanges. Ainsi, si A récupère le colis puis le passe à B, c'est B qui est proposé. Vous pouvez corriger ce choix. Aucun nouveau retrait vendeur n'est créé pour un colis déjà détenu. Le détenteur doit être présent dans les livreurs du nouveau dispatch ; s'il confie le colis à un autre livreur, la passation apparaît dans les échanges et les briefings.
 
 Le livreur prévu par l'optimiseur et le livreur réellement intervenu sont deux données distinctes. Lors du compte rendu, l'affectation prévue est proposée par défaut mais l'administrateur peut choisir n'importe quel profil livreur, même inactif ou absent du dispatch. Ce choix est obligatoire pour `DELIVERED` et `RETURN_TO_SENDER`, les deux issues facturées, puis son identité est conservée sous forme de snapshot pour les futurs calculs de rémunération. Les anciens comptes rendus ne sont pas attribués automatiquement : sans preuve d'exécution, ils restent explicitement non renseignés.
 
@@ -711,6 +716,7 @@ La création d'un dispatch ne reçoit aucun `packageIds` : elle sélectionne obl
 | `GET` | `/api/admin/delivery-packages/returns?query=` | Rechercher les retours vendeur en attente, toutes journées confondues, même après clôture |
 | `GET` | `/api/admin/delivery-packages/returns/history?query=&page=0&size=20` | Consulter les retours confirmés, par confirmation décroissante (pages de 1 à 100 colis) |
 | `POST` | `/api/admin/delivery-days/{date}/packages/{id}/carry-forward` | Créer le colis lié à la date `targetDate` choisie, avec son nouveau retrait |
+| `PUT` | `/api/admin/delivery-days/{date}/packages/{id}/follow-up` | Changer le suivi (`target`, `version`, `reportClosed`, `holderCourierId` uniquement pour passer en retour) |
 | `POST` | `/api/admin/delivery-days/{date}/packages/{id}/return-completed` | Confirmer le retour physique à l'expéditeur |
 | `POST` | `/api/admin/delivery-days/{date}/close` | Clôturer après validation des états finaux et des comptes clients |
 | `POST` | `/api/admin/delivery-days/{date}/reopen` | Rouvrir avec une raison auditée |
@@ -768,6 +774,7 @@ Flyway applique automatiquement les migrations au démarrage, dans l'ordre :
 | `V20__create_manual_dispatch_drafts.sql` | brouillons manuels versionnés, reprise, identifiants d'idempotence et lien au plan final ; aucune donnée existante supprimée |
 | `V21__add_pricing_periods_and_keyword_rules.sql` | suppléments Matin/Soir et règles de remplacement tarifaire par mot-clé |
 | `V22__persist_delivery_time_windows.sql` | fin réelle et préférence horaire des colis et des snapshots de dispatch ; reprise des anciens créneaux à +1 h |
+| `V35__separate_parcel_follow_up_from_closed_results.sql` | suivi opérationnel, détenteur et confirmation de remise distincts du résultat clôturé ; colonnes facultatives sans réécriture de l'historique |
 
 Ne renommez et ne modifiez pas une migration déjà appliquée sur une base partagée : tout changement ultérieur doit utiliser une nouvelle version Flyway. Le passage de `V3` à `V4` attribue le rôle `ADMIN` aux comptes déjà présents afin de préserver l'accès au back-office.
 

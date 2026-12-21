@@ -1464,6 +1464,11 @@
 .admin-postponed-package small { display: flex; align-items: center; gap: .3rem; }
 .admin-postponed-package small svg { width: .75rem; height: .75rem; }
 .admin-postponed-package strong, .admin-postponed-package em { white-space: normal; overflow-wrap: anywhere; }
+.admin-follow-up { display: grid; gap: .85rem; font-size: .85rem; }
+.admin-follow-up fieldset { display: grid; min-width: 0; margin: 0; padding: 0; gap: .4rem; border: 0; }
+.admin-follow-up label { color: var(--admin-navy); font-size: .78rem; font-weight: 650; }
+.admin-follow-up .admin-courier-combobox > ul { position: static; margin-top: .35rem; max-height: min(15rem, 32dvh); }
+.admin-day-package__outcome em.admin-follow-up-detail { white-space: normal; overflow-wrap: anywhere; }
 .admin-returns-tabs { width: min(100%, 20rem); margin-bottom: 1rem; }
 .admin-returns-tabs button.is-active svg, .admin-return-confirmation small svg { color: var(--admin-orange); }
 .admin-day-workspace > .finance-list-pagination { margin: 0; padding: .8rem; background: #fff; }

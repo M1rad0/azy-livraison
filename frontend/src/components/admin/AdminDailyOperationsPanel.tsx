@@ -179,6 +179,8 @@ export function AdminDailyOperationsPanel({
         deliveryPackage.destination.destinationQuery ?? '',
         deliveryPackage.distributorCourierName ?? '',
         deliveryPackage.actualCourierName ?? '',
+        deliveryPackage.followUpCourierName ?? '',
+        deliveryPackage.followUpCourierContact ?? '',
       ].some((value) => value.toLocaleLowerCase('fr').includes(normalized))
     }) ?? []
   }, [day, filter, query])
@@ -473,6 +475,10 @@ export function AdminDailyOperationsPanel({
             <div className="admin-day-package-list">
               {visiblePackages.map((deliveryPackage) => {
                 const clientClosed = clientClosureById.get(deliveryPackage.ownerAccountId)?.closed === true
+                const followUp = deliveryPackage.followUpOutcome ?? deliveryPackage.finalOutcome
+                const returnCompletedAt = deliveryPackage.followUpReturnCompletedAt ?? deliveryPackage.returnCompletedAt
+                const holderName = deliveryPackage.followUpCourierName ?? deliveryPackage.actualCourierName ?? deliveryPackage.distributorCourierName
+                const holderContact = deliveryPackage.followUpCourierId ? deliveryPackage.followUpCourierContact : deliveryPackage.actualCourierContact
                 const destination = dispatchPlace(deliveryPackage.destination)
                 const deliveryWindow = formatOneHourWindow(deliveryPackage.desiredDeliveryTime,
                   deliveryPackage.desiredDeliveryEndTime, deliveryPackage.desiredDeliveryEndsNextDay,
@@ -486,7 +492,12 @@ export function AdminDailyOperationsPanel({
                     {destination.address && <em>{destination.address}</em>}
                     <em>Créneau demandé : {deliveryWindow ?? 'Non précisé'}</em>
                     {deliveryPackage.deliveryComment && <em>Commentaire : {deliveryPackage.deliveryComment}</em>}
-                    {deliveryPackage.finalOutcome === 'DELIVERED' || deliveryPackage.finalOutcome === 'RETURN_TO_SENDER' ? (
+                    {deliveryPackage.followUpOutcome ? (
+                      holderName && <em className="admin-follow-up-detail">
+                        Livreur du suivi : {holderName}
+                        {holderContact && ` · ${holderContact}`}
+                      </em>
+                    ) : deliveryPackage.finalOutcome === 'DELIVERED' || deliveryPackage.finalOutcome === 'RETURN_TO_SENDER' ? (
                       <>
                         <em>Réalisé par : {deliveryPackage.actualCourierName ?? 'Non renseigné — historique'}</em>
                         {deliveryPackage.distributorCourierId === deliveryPackage.actualCourierId
@@ -505,9 +516,14 @@ export function AdminDailyOperationsPanel({
                   <div className="admin-day-package__outcome">
                     <small>Situation</small>
                     <span className={`admin-outcome-chip is-${(deliveryPackage.finalOutcome ?? 'awaiting').toLowerCase()}`}>{deliveryPackage.finalOutcome ? OUTCOME_LABELS[deliveryPackage.finalOutcome] : 'À finaliser'}</span>
-                    {deliveryPackage.finalOutcome === 'RETURN_TO_SENDER' && <em>{deliveryPackage.returnCompletedAt ? 'Remis à l’expéditeur' : 'Retour en attente'}</em>}
+                    {deliveryPackage.followUpOutcome && <em className="admin-follow-up-detail">
+                      Suivi : {OUTCOME_LABELS[deliveryPackage.followUpOutcome]}
+                    </em>}
+                    {followUp === 'RETURN_TO_SENDER' && <em>{returnCompletedAt ? 'Remis à l’expéditeur' : 'Retour en attente'}</em>}
                     {deliveryPackage.carriedForwardToPackageId && <em>Reprogrammé</em>}
-                    {deliveryPackage.finalOutcome === 'POSTPONED' && !deliveryPackage.carriedForwardToPackageId && <em>À reprogrammer dans l’onglet Reportés après clôture</em>}
+                    {followUp === 'POSTPONED' && !deliveryPackage.carriedForwardToPackageId && <em className="admin-follow-up-detail">
+                      {day.status === 'CLOSED' || clientClosed ? 'À reprogrammer dans l’onglet Reportés' : 'À reprogrammer dans l’onglet Reportés après clôture'}
+                    </em>}
                   </div>
                   <div className="admin-day-package__actions">
                     {day.status !== 'CLOSED' && !clientClosed && <button className="admin-button admin-button--ghost admin-button--small" type="button"
@@ -523,10 +539,10 @@ export function AdminDailyOperationsPanel({
                     )}
                     {(day.status === 'DISPATCHED' || (day.status === 'OPEN' && deliveryPackage.requestKind === 'EXPRESS'))
                       && deliveryPackage.technicalStatus === 'DISPATCHED'
-                      && !(deliveryPackage.finalOutcome === 'POSTPONED' && deliveryPackage.carriedForwardToPackageId) && (
+                      && !deliveryPackage.carriedForwardToPackageId && !(deliveryPackage.followUpOutcome && returnCompletedAt) && (
                       <button className="admin-button admin-button--small" type="button" disabled={clientClosed || Boolean(busyAction)} title={clientClosed ? 'Le compte de ce client est clôturé.' : undefined} onClick={() => { setDialogError(undefined); setEditingPackage(deliveryPackage) }}>{deliveryPackage.finalOutcome ? 'Modifier' : 'Renseigner'}</button>
                     )}
-                    {deliveryPackage.finalOutcome === 'RETURN_TO_SENDER' && !deliveryPackage.returnCompletedAt && (
+                    {followUp === 'RETURN_TO_SENDER' && !returnCompletedAt && !deliveryPackage.carriedForwardToPackageId && (
                       <button className="admin-button admin-button--ghost admin-button--small" type="button" disabled={busyAction === `return:${deliveryPackage.packageId}`} onClick={() => void confirmReturn(deliveryPackage)}><PackageCheck aria-hidden="true" />Retour effectué</button>
                     )}
                   </div>

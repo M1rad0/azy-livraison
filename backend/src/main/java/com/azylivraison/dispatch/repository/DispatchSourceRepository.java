@@ -34,7 +34,8 @@ public class DispatchSourceRepository {
                    p.destination_latitude, p.destination_longitude,
                    p.contact, p.amount_to_collect_ariary, p.mobile_money_paid, p.collect_delivery_fee_from_seller,
                    p.pricing_zone_id, p.pricing_zone_name, p.delivery_fee_ariary,
-                   p.final_delivery_fee_ariary, p.held_by_courier_id, p.final_outcome,
+                   p.final_delivery_fee_ariary, p.held_by_courier_id,
+                   COALESCE(p.follow_up_outcome, p.final_outcome) AS final_outcome,
                    p.distance_from_center_meters, p.pricing_distance_mode,
                    p.pricing_zone_max_distance_meters,
                    p.pricing_policy_version, p.pricing_policy_id,
@@ -72,7 +73,7 @@ public class DispatchSourceRepository {
         return findPending(serviceDate, null);
     }
 
-    /** Current commercial details; assignments and immutable plan snapshots stay untouched. */
+    /** Live briefing details include operational follow-up, without changing the closed outcome or plan snapshots. */
     public List<DispatchSourcePackage> findCurrentByIds(List<UUID> packageIds) {
         if (packageIds.isEmpty()) return List.of();
         String current = SELECT_PENDING.substring(0, SELECT_PENDING.indexOf("WHERE p.status"));

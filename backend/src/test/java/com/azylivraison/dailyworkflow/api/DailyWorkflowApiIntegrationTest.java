@@ -13,6 +13,8 @@ import java.time.LocalTime;
 import java.util.List;
 import java.util.UUID;
 
+import com.azylivraison.reporting.service.DailyReportService;
+
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -41,6 +43,9 @@ class DailyWorkflowApiIntegrationTest {
     private static final UUID PLANNED_COURIER_ID = UUID.fromString("20000000-0000-0000-0000-000000000004");
     private static final UUID ACTUAL_COURIER_ID = UUID.fromString("20000000-0000-0000-0000-000000000005");
     private static final LocalDate SERVICE_DATE = LocalDate.of(2099, 8, 26);
+    private static final String FOLLOW_UP = "/api/admin/delivery-days/{date}/packages/{id}/follow-up";
+    private static final String RETURNS = "/api/admin/delivery-packages/returns";
+    private static final String POSTPONED = "/api/admin/delivery-packages/postponed";
 
     @Autowired
     private MockMvc mockMvc;
@@ -604,10 +609,222 @@ class DailyWorkflowApiIntegrationTest {
         mockMvc.perform(get(history).with(admin()).param("query", "%"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(0));
 
-        updateOutcome(newer, "CANCELLED", null, 3);
+        mockMvc.perform(put("/api/admin/delivery-days/{date}/packages/{id}/outcome", SERVICE_DATE, newer)
+                        .with(admin()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"outcome\":\"POSTPONED\",\"version\":3}"))
+                .andExpect(status().isConflict());
         mockMvc.perform(get(history).with(admin())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(2))
+                .andExpect(jsonPath("$.items[0].package.packageId").value(newer.toString()));
+    }
+
+    @Test
+    void movingAnOpenReturnToPostponedCorrectsTheOutcomeAndWaitsForClientClosure() throws Exception {
+        UUID id = packageId(createRequest(CLIENT_ID, SERVICE_DATE, 1), 0);
+        installPlan(SERVICE_DATE, List.of(id));
+        updateOutcome(id, "RETURN_TO_SENDER", 2_500L, 1);
+        assertThat(cashBalance("COURIER:" + ACTUAL_COURIER_ID)).isEqualTo(2_500);
+        mockMvc.perform(get(RETURNS).with(admin()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].reportClosed").value(false));
+
+        String change = followUpJson("POSTPONED", 2, false, null);
+        mockMvc.perform(put(FOLLOW_UP, SERVICE_DATE, id).contentType(MediaType.APPLICATION_JSON).content(change))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(put(FOLLOW_UP, SERVICE_DATE, id).with(client(CLIENT_ID))
+                        .contentType(MediaType.APPLICATION_JSON).content(change))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(put(FOLLOW_UP, SERVICE_DATE, id).with(admin()).contentType(MediaType.APPLICATION_JSON)
+                        .content(followUpJson("POSTPONED", 2, true, null)))
+                .andExpect(status().isConflict());
+        mockMvc.perform(put(FOLLOW_UP, SERVICE_DATE, id).with(admin()).contentType(MediaType.APPLICATION_JSON)
+                        .content(followUpJson("POSTPONED", 1, false, null)))
+                .andExpect(status().isConflict());
+        mockMvc.perform(put(FOLLOW_UP, SERVICE_DATE, id).with(admin()).contentType(MediaType.APPLICATION_JSON)
+                        .content(change))
+                .andExpect(status().isNoContent());
+        mockMvc.perform(get("/api/admin/delivery-days/{date}", SERVICE_DATE).with(admin()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.packages[0].finalOutcome").value("POSTPONED"))
+                .andExpect(jsonPath("$.packages[0].version").value(3))
+                .andExpect(jsonPath("$.packages[0].actualCourierId").doesNotExist())
+                .andExpect(jsonPath("$.packages[0].actualCollectedAriary").doesNotExist())
+                .andExpect(jsonPath("$.totals.recoveredAriary").value(0))
+                .andExpect(jsonPath("$.totals.deliveryFeesAriary").value(0));
+        assertThat(cashBalance("COURIER:" + ACTUAL_COURIER_ID)).isZero();
+        mockMvc.perform(get(RETURNS).with(admin())).andExpect(status().isOk()).andExpect(jsonPath("$").isEmpty());
+        mockMvc.perform(get(POSTPONED).with(admin())).andExpect(status().isOk()).andExpect(jsonPath("$").isEmpty());
+        closeClient(CLIENT_ID, 0);
+        mockMvc.perform(get(POSTPONED).with(admin())).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].package.packageId").value(id.toString()));
+        assertThat(closedClientReport().path("totals").path("deliveryFeesAriary").asLong()).isZero();
+    }
+
+    @Test
+    void followUpCustodyPrefersTheFinalDistributorAfterAnExchangeThenTheExplicitNewHolder() throws Exception {
+        UUID collector = ACTUAL_COURIER_ID;
+        UUID distributor = PLANNED_COURIER_ID;
+        UUID actualHolder = UUID.randomUUID();
+        insertCourier(actualHolder, "Dernier détenteur", true);
+        UUID id = packageId(createRequest(CLIENT_ID, SERVICE_DATE, 1), 0);
+        jdbcTemplate.update("UPDATE delivery_package SET held_by_courier_id = ? WHERE id = ?", collector, id);
+        installPlan(SERVICE_DATE, List.of(id));
+        jdbcTemplate.update("""
+                UPDATE dispatch_package_outcome
+                SET collector_courier_id = ?, distributor_courier_id = ?, transferred = TRUE
+                WHERE delivery_package_id = ?
+                """, collector, distributor, id);
+        updateOutcome(id, "POSTPONED", null, 1);
+        closeClient(CLIENT_ID, 0);
+        mockMvc.perform(get(POSTPONED).with(admin())).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].suggestedHolderCourierId").value(distributor.toString()))
+                .andExpect(jsonPath("$[0].suggestedHolderCourierName").value("Livreur prévu"));
+
+        mockMvc.perform(put(FOLLOW_UP, SERVICE_DATE, id).with(admin()).contentType(MediaType.APPLICATION_JSON)
+                        .content(followUpJson("RETURN_TO_SENDER", 2, true, actualHolder)))
+                .andExpect(status().isNoContent());
+        mockMvc.perform(get(RETURNS).with(admin()).param("query", "dernier détenteur"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].package.followUpCourierId").value(actualHolder.toString()));
+        mockMvc.perform(get(RETURNS).with(admin()).param("query", "Livreur prévu"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$").isEmpty());
+        mockMvc.perform(put(FOLLOW_UP, SERVICE_DATE, id).with(admin()).contentType(MediaType.APPLICATION_JSON)
+                        .content(followUpJson("POSTPONED", 3, true, null)))
+                .andExpect(status().isNoContent());
+        mockMvc.perform(get(POSTPONED).with(admin())).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].suggestedHolderCourierId").value(actualHolder.toString()))
+                .andExpect(jsonPath("$[0].suggestedHolderCourierName").value("Dernier détenteur"));
+        mockMvc.perform(get(POSTPONED).with(admin()).param("query", "Livreur prévu"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$").isEmpty());
+    }
+
+    @Test
+    void closedPostponementCanSwitchBackAndForthAndBeReturnedWithoutRewritingTheReport() throws Exception {
+        UUID id = packageId(createRequest(CLIENT_ID, SERVICE_DATE, 1), 0);
+        installPlan(SERVICE_DATE, List.of(id));
+        updateOutcome(id, "POSTPONED", null, 1);
+        long closedVersion = closeClient(CLIENT_ID, 0);
+        mockMvc.perform(post("/api/admin/delivery-days/{date}/close", SERVICE_DATE).with(admin())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"version\":" + closedVersion + "}"))
+                .andExpect(status().isOk());
+        JsonNode originalReport = closedClientReport();
+        long movements = cashMovementCount();
+        mockMvc.perform(put(FOLLOW_UP, SERVICE_DATE, id).with(admin()).contentType(MediaType.APPLICATION_JSON)
+                        .content(followUpJson("RETURN_TO_SENDER", 2, true, null)))
+                .andExpect(status().isUnprocessableEntity());
+        mockMvc.perform(put(FOLLOW_UP, SERVICE_DATE, id).with(admin()).contentType(MediaType.APPLICATION_JSON)
+                        .content(followUpJson("RETURN_TO_SENDER", 2, true, PLANNED_COURIER_ID)))
+                .andExpect(status().isNoContent());
+        mockMvc.perform(get(POSTPONED).with(admin())).andExpect(status().isOk()).andExpect(jsonPath("$").isEmpty());
+        mockMvc.perform(get(RETURNS).with(admin())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].reportClosed").value(true))
+                .andExpect(jsonPath("$[0].package.packageId").value(id.toString()))
+                .andExpect(jsonPath("$[0].package.finalOutcome").value("POSTPONED"))
+                .andExpect(jsonPath("$[0].package.followUpOutcome").value("RETURN_TO_SENDER"))
+                .andExpect(jsonPath("$[0].package.followUpCourierId").value(PLANNED_COURIER_ID.toString()))
+                .andExpect(jsonPath("$[0].package.followUpCourierName").value("Livreur prévu"))
+                .andExpect(jsonPath("$[0].package.version").value(3));
+        mockMvc.perform(post("/api/admin/delivery-days/{date}/packages/{id}/carry-forward", SERVICE_DATE, id)
+                        .with(admin()).contentType(MediaType.APPLICATION_JSON)
+                        .content(carryForwardJson(SERVICE_DATE.plusDays(2), 3)))
+                .andExpect(status().isConflict());
+        mockMvc.perform(put(FOLLOW_UP, SERVICE_DATE, id).with(admin()).contentType(MediaType.APPLICATION_JSON)
+                        .content(followUpJson("POSTPONED", 2, true, null)))
+                .andExpect(status().isConflict());
+        mockMvc.perform(put(FOLLOW_UP, SERVICE_DATE, id).with(admin()).contentType(MediaType.APPLICATION_JSON)
+                        .content(followUpJson("POSTPONED", 3, true, null)))
+                .andExpect(status().isNoContent());
+        mockMvc.perform(get(RETURNS).with(admin())).andExpect(status().isOk()).andExpect(jsonPath("$").isEmpty());
+        mockMvc.perform(get(POSTPONED).with(admin())).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].package.packageId").value(id.toString()))
+                .andExpect(jsonPath("$[0].package.version").value(4));
+        mockMvc.perform(put(FOLLOW_UP, SERVICE_DATE, id).with(admin()).contentType(MediaType.APPLICATION_JSON)
+                        .content(followUpJson("RETURN_TO_SENDER", 4, true, PLANNED_COURIER_ID)))
+                .andExpect(status().isNoContent());
+        String handBack = "/api/admin/delivery-days/{date}/packages/{id}/return-completed";
+        mockMvc.perform(post(handBack, SERVICE_DATE, id).with(admin())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"version\":5}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("CLOSED"))
+                .andExpect(jsonPath("$.packages[0].finalOutcome").value("POSTPONED"))
+                .andExpect(jsonPath("$.packages[0].returnCompletedAt").doesNotExist())
+                .andExpect(jsonPath("$.packages[0].followUpReturnCompletedAt").exists())
+                .andExpect(jsonPath("$.packages[0].chargedDeliveryFeeAriary").value(0))
+                .andExpect(jsonPath("$.packages[0].actualCourierId").doesNotExist());
+        mockMvc.perform(get(RETURNS + "/history").with(admin())).andExpect(status().isOk())
                 .andExpect(jsonPath("$.totalElements").value(1))
-                .andExpect(jsonPath("$.items[0].package.packageId").value(older.toString()));
+                .andExpect(jsonPath("$.items[0].package.packageId").value(id.toString()))
+                .andExpect(jsonPath("$.items[0].package.followUpReturnCompletedAt").exists());
+        mockMvc.perform(get(RETURNS).with(admin())).andExpect(status().isOk()).andExpect(jsonPath("$").isEmpty());
+        mockMvc.perform(get(POSTPONED).with(admin())).andExpect(status().isOk()).andExpect(jsonPath("$").isEmpty());
+        mockMvc.perform(put(FOLLOW_UP, SERVICE_DATE, id).with(admin()).contentType(MediaType.APPLICATION_JSON)
+                        .content(followUpJson("POSTPONED", 6, true, null)))
+                .andExpect(status().isConflict());
+        mockMvc.perform(post(handBack, SERVICE_DATE, id).with(admin())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"version\":6}"))
+                .andExpect(status().isConflict());
+        assertThat(closedClientReport()).isEqualTo(originalReport);
+        assertThat(cashMovementCount()).isEqualTo(movements);
+        assertThat(cashBalance("SELLER:" + CLIENT_ID)).isZero();
+        assertThat(cashBalance("COURIER:" + PLANNED_COURIER_ID)).isZero();
+    }
+
+    @Test
+    void changingAClosedReturnToPostponedKeepsCollectionAndFeeAndAllowsOnlyOneSuccessor(
+            @Autowired DailyReportService reports) throws Exception {
+        UUID id = packageId(createRequest(CLIENT_ID, SERVICE_DATE, 1), 0);
+        installPlan(SERVICE_DATE, List.of(id));
+        updateOutcome(id, "RETURN_TO_SENDER", 1_500L, 1);
+        long dayVersion = closeClient(CLIENT_ID, 0); // Only this seller's report is closed.
+        JsonNode report = closedClientReport();
+        long movements = cashMovementCount();
+        long sellerBalance = cashBalance("SELLER:" + CLIENT_ID);
+        assertThat(report.path("totals").path("deliveryFeesAriary").asLong()).isPositive();
+        assertThat(report.path("totals").path("amountCollectedAriary").asLong()).isEqualTo(1_500);
+        mockMvc.perform(get(RETURNS).with(admin())).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].reportClosed").value(true));
+        // A stale confirmation from the open view must never silently become a different operation.
+        mockMvc.perform(put(FOLLOW_UP, SERVICE_DATE, id).with(admin()).contentType(MediaType.APPLICATION_JSON)
+                        .content(followUpJson("POSTPONED", 2, false, null)))
+                .andExpect(status().isConflict());
+        mockMvc.perform(put(FOLLOW_UP, SERVICE_DATE, id).with(admin()).contentType(MediaType.APPLICATION_JSON)
+                        .content(followUpJson("POSTPONED", 2, true, null)))
+                .andExpect(status().isNoContent());
+        mockMvc.perform(get(RETURNS).with(admin())).andExpect(status().isOk()).andExpect(jsonPath("$").isEmpty());
+        mockMvc.perform(get(POSTPONED).with(admin())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].package.packageId").value(id.toString()))
+                .andExpect(jsonPath("$[0].package.finalOutcome").value("RETURN_TO_SENDER"))
+                .andExpect(jsonPath("$[0].package.followUpOutcome").value("POSTPONED"))
+                .andExpect(jsonPath("$[0].package.actualCourierId").value(ACTUAL_COURIER_ID.toString()))
+                .andExpect(jsonPath("$[0].package.actualCollectedAriary").value(1_500));
+        mockMvc.perform(post("/api/admin/delivery-days/{date}/packages/{id}/return-completed", SERVICE_DATE, id)
+                        .with(admin()).contentType(MediaType.APPLICATION_JSON).content("{\"version\":3}"))
+                .andExpect(status().isConflict());
+        mockMvc.perform(post("/api/admin/delivery-days/{date}/close", SERVICE_DATE).with(admin())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"version\":" + dayVersion + "}"))
+                .andExpect(status().isOk());
+        var generalReport = reports.getGeneralReport(SERVICE_DATE);
+        String path = "/api/admin/delivery-days/{date}/packages/{id}/carry-forward";
+        mockMvc.perform(post(path, SERVICE_DATE, id).with(admin()).contentType(MediaType.APPLICATION_JSON)
+                        .content(carryForwardJson(SERVICE_DATE.plusDays(2), 3)))
+                .andExpect(status().isOk());
+        mockMvc.perform(get(POSTPONED).with(admin())).andExpect(status().isOk()).andExpect(jsonPath("$").isEmpty());
+        long version = jdbcTemplate.queryForObject(
+                "SELECT version FROM delivery_package WHERE id = ?", Long.class, id);
+        mockMvc.perform(put(FOLLOW_UP, SERVICE_DATE, id).with(admin()).contentType(MediaType.APPLICATION_JSON)
+                        .content(followUpJson("RETURN_TO_SENDER", version, true, PLANNED_COURIER_ID)))
+                .andExpect(status().isConflict());
+        mockMvc.perform(post(path, SERVICE_DATE, id).with(admin()).contentType(MediaType.APPLICATION_JSON)
+                        .content(carryForwardJson(SERVICE_DATE.plusDays(3), version)))
+                .andExpect(status().isConflict());
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM delivery_package WHERE carried_forward_from_package_id = ?",
+                Integer.class, id)).isEqualTo(1);
+        assertThat(closedClientReport()).isEqualTo(report);
+        assertThat(reports.getGeneralReport(SERVICE_DATE)).isEqualTo(generalReport);
+        assertThat(cashMovementCount()).isEqualTo(movements);
+        assertThat(cashBalance("SELLER:" + CLIENT_ID)).isEqualTo(sellerBalance);
+        assertThat(cashBalance("COURIER:" + ACTUAL_COURIER_ID)).isEqualTo(1_500);
     }
 
     @Test
@@ -1306,6 +1523,21 @@ class DailyWorkflowApiIntegrationTest {
         assertThat(cashBalance("SELLER:" + CLIENT_ID)).isEqualTo(25_000);
         mockMvc.perform(get("/api/client/finance").with(client(CLIENT_ID)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.netBalanceAriary").value(25_000));
+    }
+
+    private String followUpJson(String target, long version, boolean reportClosed, UUID holder) {
+        return "{\"target\":\"" + target + "\",\"version\":" + version + ",\"reportClosed\":" + reportClosed
+                + (holder == null ? "" : ",\"holderCourierId\":\"" + holder + "\"") + "}";
+    }
+
+    private JsonNode closedClientReport() throws Exception {
+        return objectMapper.readTree(mockMvc.perform(get("/api/client/reports/{date}", SERVICE_DATE)
+                        .with(client(CLIENT_ID))).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString());
+    }
+
+    private long cashMovementCount() {
+        return jdbcTemplate.queryForObject("SELECT COUNT(*) FROM cash_ledger_movement", Long.class);
     }
 
     private long cashBalance(String accountKey) throws Exception {

@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { CalendarClock, CalendarDays, CheckCircle2, MapPin, Pencil, RefreshCw, Search, X } from 'lucide-react'
+import { CalendarClock, CalendarDays, CheckCircle2, MapPin, PackageX, Pencil, RefreshCw, Search, X } from 'lucide-react'
 import { carryForwardDeliveryPackage, getAdminDeliveryRequest, listCouriers, listPostponedPackages, type CarryForwardOptions, type Courier, type DeliveryPackage, type PostponedPackage } from '../../api/admin'
 import type { Location } from '../../api/csvImports'
 import { ClientPackageDialog, packageWindowInput, type ClientPackageDraft } from '../ClientPackageDialog'
 import { LocationPicker } from '../LocationPicker'
-import { CourierCombobox } from './CourierCombobox'
-import { antananarivoToday, errorMessage, formatAriary, formatDate, locationLabel } from './adminHelpers'
+import { CourierCombobox, type CourierComboboxOption } from './CourierCombobox'
+import { PackageFollowUpDialog } from './PackageFollowUpDialog'
+import { antananarivoToday, errorMessage, formatAriary, formatDate, locationLabel, suggestedPackageHolder } from './adminHelpers'
 import { usePackageFollowUp } from './usePackageFollowUp'
 
 function firstTargetDate(sourceDate: string): string {
@@ -29,6 +30,7 @@ function RescheduleFields({ item, accessToken, targetDate, setTargetDate, pickup
   const [couriersError, setCouriersError] = useState<string>()
   const [loadingCouriers, setLoadingCouriers] = useState(false)
   const [retry, setRetry] = useState(0)
+  const suggestion = suggestedPackageHolder(item)
   useEffect(() => {
     if (!alreadyHeld) return
     const controller = new AbortController()
@@ -48,7 +50,7 @@ function RescheduleFields({ item, accessToken, targetDate, setTargetDate, pickup
     {alreadyHeld ? <div className="client-field">
       <span>Livreur qui possède le colis</span>
       <CourierCombobox couriers={couriers} value={holderCourierId} ariaLabel="Livreur qui possède le colis"
-        missingLabel={holderCourierId === item.suggestedHolderCourierId ? item.suggestedHolderCourierName ?? undefined : undefined}
+        missingLabel={holderCourierId === suggestion.id ? suggestion.name ?? undefined : undefined}
         onChange={setHolderCourierId} />
       {loadingCouriers && <small role="status">Chargement des livreurs…</small>}
       {couriersError && <><p className="admin-form-error" role="alert">{couriersError}</p><button type="button" className="admin-button admin-button--ghost admin-button--small" onClick={() => setRetry((value) => value + 1)}>Réessayer</button></>}
@@ -69,7 +71,7 @@ function CompleteRescheduleDialog({ item, details, accessToken, onConfirm, onClo
   const [targetDate, setTargetDate] = useState('')
   const [pickup, setPickup] = useState<Location>(() => originalPickup(item))
   const [alreadyHeld, setAlreadyHeld] = useState(false)
-  const [holderCourierId, setHolderCourierId] = useState(item.suggestedHolderCourierId ?? '')
+  const [holderCourierId, setHolderCourierId] = useState(() => suggestedPackageHolder(item).id)
   const initialValue: ClientPackageDraft = {
     localId: details.id, recipientName: details.recipientName, faritra: details.faritra,
     destination: { ...details.destination, destinationQuery: details.destination.query ?? details.destination.destinationQuery },
@@ -117,7 +119,7 @@ function RescheduleDialog({
   const [targetDate, setTargetDate] = useState('')
   const [pickup, setPickup] = useState<Location>(() => originalPickup(item))
   const [alreadyHeld, setAlreadyHeld] = useState(false)
-  const [holderCourierId, setHolderCourierId] = useState(item.suggestedHolderCourierId ?? '')
+  const [holderCourierId, setHolderCourierId] = useState(() => suggestedPackageHolder(item).id)
   const minimumDate = firstTargetDate(item.serviceDate)
   const canConfirm = targetDate >= minimumDate
     && (alreadyHeld ? Boolean(holderCourierId) : Number.isFinite(pickup.latitude) && Number.isFinite(pickup.longitude))
@@ -159,10 +161,13 @@ function RescheduleDialog({
   )
 }
 
-export function AdminPostponedPackagesPanel({ accessToken, onChanged }: { accessToken: string; onChanged: () => void }) {
+export function AdminPostponedPackagesPanel({ accessToken, onChanged, couriers = [] }: {
+  accessToken: string; onChanged: () => void; couriers?: CourierComboboxOption[]
+}) {
   const { items, query, setQuery, appliedQuery, setAppliedQuery, loading, error, setError, load, remove } =
     usePackageFollowUp(accessToken, listPostponedPackages)
-  const [success, setSuccess] = useState<string>()
+  const [success, setSuccess] = useState<{ title: string; message: string }>()
+  const [returnTarget, setReturnTarget] = useState<PostponedPackage>()
   const [selected, setSelected] = useState<PostponedPackage>()
   const [editingDetails, setEditingDetails] = useState<DeliveryPackage>()
   const [loadingDetailsId, setLoadingDetailsId] = useState<string>()
@@ -209,7 +214,7 @@ export function AdminPostponedPackagesPanel({ accessToken, onChanged }: { access
       } : undefined, selected.package.version, accessToken, options)
       setSelected(undefined)
       setEditingDetails(undefined)
-      setSuccess(`${selected.package.recipientName} est reprogrammé pour le ${formatDate(result.requestedDate)}.`)
+      setSuccess({ title: 'Colis reprogrammé', message: `${selected.package.recipientName} est reprogrammé pour le ${formatDate(result.requestedDate)}.` })
       remove(selected.package.packageId)
       onChanged()
       await load()
@@ -228,7 +233,7 @@ export function AdminPostponedPackagesPanel({ accessToken, onChanged }: { access
         <button className="admin-icon-button" type="button" disabled={loading} aria-label="Actualiser les colis reportés" onClick={() => void load()}><RefreshCw className={loading ? 'admin-spin' : undefined} aria-hidden="true" /></button>
       </header>
 
-      {success && <div className="admin-callout" role="status"><CheckCircle2 aria-hidden="true" /><div><strong>Colis reprogrammé</strong><span>{success}</span></div></div>}
+      {success && <div className="admin-callout" role="status"><CheckCircle2 aria-hidden="true" /><div><strong>{success.title}</strong><span>{success.message}</span></div></div>}
       {error && <p className="admin-form-error" role="alert">{error}</p>}
 
       <section className="admin-day-workspace">
@@ -241,9 +246,17 @@ export function AdminPostponedPackagesPanel({ accessToken, onChanged }: { access
           {loading && items.length === 0 ? <div className="admin-empty"><RefreshCw className="admin-spin" aria-hidden="true" /><strong>Chargement des colis reportés…</strong></div> : items.length === 0 ? <div className="admin-empty"><CalendarClock aria-hidden="true" /><strong>{appliedQuery ? 'Aucun colis pour cette recherche' : 'Aucun colis à reprogrammer'}</strong><span>Les colis reportés apparaîtront ici après clôture.</span></div> : items.map((item) => (
             <article className="admin-day-package admin-postponed-package" key={item.package.packageId}>
               <div className="admin-day-package__identity"><span>{item.package.sequenceNumber}</span><div><small>{item.package.ownerDisplayName}{item.package.requestKind === 'EXPRESS' ? ' · Express' : ''}</small><strong>{item.package.recipientName}</strong><em>{item.package.contact}</em></div></div>
-              <div><small><CalendarDays aria-hidden="true" />Journée d’origine</small><strong>{formatDate(item.serviceDate)}</strong><em>À récupérer : {locationLabel(item.package.pickup)}</em></div>
+              <div>
+                <small><CalendarDays aria-hidden="true" />Journée d’origine</small>
+                <strong>{formatDate(item.serviceDate)}</strong>
+                <em>Retrait initial : {locationLabel(item.package.pickup)}</em>
+                {suggestedPackageHolder(item).name && <em>Dernier livreur : {suggestedPackageHolder(item).name}</em>}
+              </div>
               <div><small>Destination</small><strong><MapPin aria-hidden="true" />{locationLabel(item.package.destination)}</strong><em>À encaisser : {formatAriary(item.package.amountToCollectAriary)}</em></div>
               <div className="admin-day-package__actions">
+                <button className="admin-button admin-button--ghost admin-button--small" type="button"
+                  disabled={loading || saving || Boolean(loadingDetailsId)} aria-label={`Passer en retour le colis de ${item.package.recipientName}`}
+                  onClick={() => { setReturnTarget(item); setSuccess(undefined) }}><PackageX aria-hidden="true" />Passer en retour</button>
                 <button className="admin-button admin-button--ghost admin-button--small" type="button" disabled={Boolean(loadingDetailsId)} aria-label={`Modifier et reprogrammer ${item.package.recipientName}`} onClick={() => void openCompleteReschedule(item)}><Pencil aria-hidden="true" />{loadingDetailsId === item.package.packageId ? 'Chargement…' : 'Modifier et reprogrammer'}</button>
                 <button className="admin-button admin-button--small" type="button" disabled={Boolean(loadingDetailsId)} aria-label={`Reprogrammer ${item.package.recipientName}`} onClick={() => { setDialogError(undefined); setEditingDetails(undefined); setSelected(item) }}><CalendarClock aria-hidden="true" />Reprogrammer</button>
               </div>
@@ -252,6 +265,14 @@ export function AdminPostponedPackagesPanel({ accessToken, onChanged }: { access
           ))}
         </div>
       </section>
+      {returnTarget && <PackageFollowUpDialog target="RETURN_TO_SENDER" item={returnTarget} couriers={couriers}
+        accessToken={accessToken} onClose={() => setReturnTarget(undefined)} onSaved={() => {
+          setReturnTarget(undefined)
+          setSuccess({ title: 'Passage en retour enregistré', message: `Le colis de ${returnTarget.package.recipientName} est dans Retours.` })
+          remove(returnTarget.package.packageId)
+          onChanged()
+          void load()
+        }} />}
       {selected && (editingDetails ? <CompleteRescheduleDialog item={selected} details={editingDetails} accessToken={accessToken}
         onClose={() => { setSelected(undefined); setEditingDetails(undefined) }} onConfirm={reschedule} />
         : <RescheduleDialog item={selected} accessToken={accessToken} busy={saving} error={dialogError} onClose={() => setSelected(undefined)} onConfirm={(date, pickup, options) => void reschedule(date, pickup, options).catch(() => undefined)} />)}

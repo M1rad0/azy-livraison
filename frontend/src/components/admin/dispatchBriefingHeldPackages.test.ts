@@ -3,6 +3,22 @@ import { draftFixture } from './manualDispatch.fixtures'
 import { buildDispatchBriefing, generateCourierBriefing } from './dispatchBriefing'
 
 describe('briefing des colis déjà détenus', () => {
+  it('écarte les reports et retours du jour initial sans perdre les autres colis du même retrait', () => {
+    const draft = draftFixture()
+    draft.status = 'FINALIZED'
+    draft.packages[0].finalOutcome = 'POSTPONED'
+    draft.packages[2].finalOutcome = 'RETURN_TO_SENDER'
+    draft.collections = [{ pickupId: 'r1', courierId: 'c1', order: 0 }, { pickupId: 'r2', courierId: 'c1', order: 1 }]
+    draft.deliveries = [{ packageId: 'p1', courierId: 'c2', order: 0 }, { packageId: 'p2', courierId: 'c1', order: 0 },
+      { packageId: 'p3', courierId: 'c2', order: 1 }]
+    const result = buildDispatchBriefing(draft)
+    expect(result.warnings).toEqual([])
+    expect(result.transfers).toEqual([])
+    expect(result.couriers.flatMap((courier) => courier.pickups).map((row) => row.pickup.packageIds)).toEqual([['p2']])
+    expect(result.couriers.flatMap((courier) => courier.deliveries).map((parcel) => parcel.packageId)).toEqual(['p2'])
+    expect(draft.pickups[0].packageIds).toEqual(['p1', 'p2'])
+  })
+
   it('ne demande aucune récupération vendeur et prépare les échanges depuis le détenteur', () => {
     const original = draftFixture()
     const draft = { ...original, status: 'FINALIZED' as const,

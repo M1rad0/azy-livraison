@@ -48,7 +48,7 @@ export function AdminPackageOutcomeDialog({
       ?? (initialOutcome === 'RETURN_TO_SENDER' ? 0 : deliveryPackage.amountToCollectAriary),
   ))
   const [actualCourierId, setActualCourierId] = useState(
-    deliveryPackage.actualCourierId ?? deliveryPackage.distributorCourierId ?? '',
+    deliveryPackage.actualCourierId ?? deliveryPackage.followUpCourierId ?? deliveryPackage.distributorCourierId ?? '',
   )
   const [note, setNote] = useState(deliveryPackage.outcomeNote ?? '')
   const [validationError, setValidationError] = useState<string>()
@@ -57,7 +57,7 @@ export function AdminPackageOutcomeDialog({
     && !couriers.some((courier) => courier.id === actualCourierId)
   const missingCourierName = actualCourierId === deliveryPackage.actualCourierId
     ? deliveryPackage.actualCourierName
-    : deliveryPackage.distributorCourierName
+    : actualCourierId === deliveryPackage.followUpCourierId ? deliveryPackage.followUpCourierName : deliveryPackage.distributorCourierName
 
   useEffect(() => {
     const closeOnEscape = (event: KeyboardEvent) => {
@@ -117,7 +117,8 @@ export function AdminPackageOutcomeDialog({
             <div><small>Frais de livraison</small><strong>{formatAriary(applicableFee)}</strong></div>
           </div>
 
-          <fieldset className="admin-outcome-choices">
+          {deliveryPackage.returnCompletedAt && <p>Colis remis au vendeur : son état ne peut plus être modifié.</p>}
+          <fieldset className="admin-outcome-choices" disabled={Boolean(deliveryPackage.returnCompletedAt)}>
             <legend>État final du colis</legend>
             {choices.map(({ value, label, detail, icon: Icon }) => (
               <label className={outcome === value ? 'is-selected' : undefined} key={value}>

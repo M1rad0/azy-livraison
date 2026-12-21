@@ -36,23 +36,27 @@ public class PendingReturnBriefingController {
                     dr.pickup_label, dr.pickup_query, dr.pickup_latitude, dr.pickup_longitude,
                     dr.pickup_time, dr.pickup_note, p.recipient_name, p.contact, p.delivery_comment,
                     p.destination_label, p.destination_query, p.destination_latitude, p.destination_longitude,
-                    COALESCE(p.actual_delivery_courier_id, final_assignment.distributor_courier_id,
-                        p.held_by_courier_id) AS holder_id,
-                    COALESCE(p.actual_delivery_courier_name, courier.name) AS holder_name
-                FROM delivery_package p
+                    p.holder_id,
+                    CASE WHEN p.follow_up_courier_id IS NOT NULL THEN courier.name
+                         ELSE COALESCE(p.actual_delivery_courier_name, courier.name) END AS holder_name
+                FROM (
+                    SELECT parcel.*, COALESCE(parcel.follow_up_courier_id, parcel.actual_delivery_courier_id,
+                        final_assignment.distributor_courier_id, parcel.held_by_courier_id) AS holder_id
+                    FROM delivery_package parcel
+                    LEFT JOIN dispatch_package_outcome final_assignment
+                        ON final_assignment.dispatch_plan_id = parcel.dispatch_plan_id
+                        AND final_assignment.delivery_package_id = parcel.id
+                    WHERE COALESCE(parcel.follow_up_outcome, parcel.final_outcome) = 'RETURN_TO_SENDER'
+                        AND CASE WHEN parcel.final_outcome = 'RETURN_TO_SENDER' THEN parcel.return_completed_at
+                                 ELSE parcel.follow_up_return_completed_at END IS NULL
+                ) p
                 JOIN delivery_request dr ON dr.id = p.delivery_request_id
                 JOIN app_account seller ON seller.id = dr.owner_account_id
-                LEFT JOIN dispatch_package_outcome final_assignment
-                    ON final_assignment.dispatch_plan_id = p.dispatch_plan_id
-                    AND final_assignment.delivery_package_id = p.id
                 LEFT JOIN dispatch_plan plan ON plan.id = p.dispatch_plan_id
-                LEFT JOIN courier_profile courier ON courier.id = COALESCE(p.actual_delivery_courier_id,
-                    final_assignment.distributor_courier_id, p.held_by_courier_id)
-                WHERE p.final_outcome = 'RETURN_TO_SENDER' AND p.return_completed_at IS NULL
+                LEFT JOIN courier_profile courier ON courier.id = p.holder_id
+                WHERE p.holder_id IN (%s)
                     AND p.cancelled_before_processing_at IS NULL AND dr.cancelled_before_processing_at IS NULL
                     AND (p.dispatch_plan_id IS NULL OR plan.lifecycle_status = 'ACTIVE')
-                    AND COALESCE(p.actual_delivery_courier_id, final_assignment.distributor_courier_id,
-                        p.held_by_courier_id) IN (%s)
                     AND dr.requested_date <= ?
                 ORDER BY dr.requested_date, dr.created_at, p.sequence_number
                 """.formatted(holderParameters), (rs, row) -> new PendingReturn(rs.getObject("id", UUID.class), rs.getObject("holder_id", UUID.class),

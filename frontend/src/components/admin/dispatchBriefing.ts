@@ -72,15 +72,16 @@ function sender(item: ManualPackage) {
 
 /** Builds a read-only view; incomplete historical snapshots produce warnings, not invented assignments. */
 export function buildDispatchBriefing(input: ManualDispatchDraft): DispatchBriefing {
-  // A parcel awaiting its return (or already returned) is not a new delivery.
-  // Outstanding returns come from the dedicated, live pending-returns endpoint.
-  const returnIds = new Set(input.packages.filter((item) => item.finalOutcome === 'RETURN_TO_SENDER').map((item) => item.packageId))
-  const pickups = input.pickups.map((item) => ({ ...item, packageIds: item.packageIds.filter((id) => !returnIds.has(id)) }))
+  // Returns have their own live reminders; rescheduling creates a new package on its new day.
+  const followUpIds = new Set(input.packages
+    .filter((item) => item.finalOutcome === 'RETURN_TO_SENDER' || item.finalOutcome === 'POSTPONED')
+    .map((item) => item.packageId))
+  const pickups = input.pickups.map((item) => ({ ...item, packageIds: item.packageIds.filter((id) => !followUpIds.has(id)) }))
     .filter((item) => item.packageIds.length > 0)
   const pickupIds = new Set(pickups.map((item) => item.id))
-  const draft = returnIds.size ? { ...input, packages: input.packages.filter((item) => !returnIds.has(item.packageId)),
+  const draft = followUpIds.size ? { ...input, packages: input.packages.filter((item) => !followUpIds.has(item.packageId)),
     pickups, collections: input.collections.filter((item) => pickupIds.has(item.pickupId)),
-    deliveries: input.deliveries.filter((item) => !returnIds.has(item.packageId)) } : input
+    deliveries: input.deliveries.filter((item) => !followUpIds.has(item.packageId)) } : input
   const warnings = new Set<string>()
   const courierById = new Map<string, ManualDraftCourier>()
   for (const courier of draft.couriers) {

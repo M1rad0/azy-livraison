@@ -1,5 +1,5 @@
 import { useCallback, useId, useState } from 'react'
-import { Bike, CheckCircle2, Clock3, History, MapPin, PackageCheck, RefreshCw, Search } from 'lucide-react'
+import { Bike, CalendarClock, CheckCircle2, Clock3, History, MapPin, PackageCheck, RefreshCw, Search } from 'lucide-react'
 import { listPendingReturns, listReturnHistory, markReturnCompleted, type DatedOperationPackage } from '../../api/admin'
 import { Button } from '../Button'
 import { ConfirmDialog } from '../ConfirmDialog'
@@ -7,6 +7,7 @@ import { errorMessage, formatDate } from './adminHelpers'
 import { FinanceListPagination, useFinanceList } from './FinanceListControls'
 import { dispatchPlaceText } from './manualDispatchPresentation'
 import { usePackageFollowUp } from './usePackageFollowUp'
+import { PackageFollowUpDialog } from './PackageFollowUpDialog'
 
 const tabs = [
   { id: 'pending', label: 'En attente', icon: Clock3 },
@@ -33,9 +34,10 @@ export function AdminReturnsPanel({ accessToken }: { accessToken: string }) {
   const setAppliedQuery = showHistory ? (q: string) => history.change({ q }) : pending.setAppliedQuery
   const load = showHistory ? history.refresh : pending.load
   const [selected, setSelected] = useState<DatedOperationPackage>()
+  const [postponeTarget, setPostponeTarget] = useState<DatedOperationPackage>()
   const [saving, setSaving] = useState(false)
   const [dialogError, setDialogError] = useState<string>()
-  const [success, setSuccess] = useState<string>()
+  const [success, setSuccess] = useState<{ title: string; message: string }>()
 
   async function confirmReturn() {
     if (!selected || saving) return
@@ -46,7 +48,7 @@ export function AdminReturnsPanel({ accessToken }: { accessToken: string }) {
       await markReturnCompleted(serviceDate, parcel.packageId, parcel.version, accessToken)
       pending.remove(parcel.packageId)
       setSelected(undefined)
-      setSuccess(`Colis de ${parcel.recipientName} remis à ${parcel.ownerDisplayName}.`)
+      setSuccess({ title: 'Retour confirmé', message: `Colis de ${parcel.recipientName} remis à ${parcel.ownerDisplayName}.` })
       await pending.load()
     } catch (failure) {
       setDialogError(errorMessage(failure))
@@ -87,7 +89,7 @@ export function AdminReturnsPanel({ accessToken }: { accessToken: string }) {
         ))}
       </div>
       {!showHistory && success && <div className="admin-callout" role="status"><CheckCircle2 aria-hidden="true" />
-        <div><strong>Retour confirmé</strong><span>{success}</span></div>
+        <div><strong>{success.title}</strong><span>{success.message}</span></div>
       </div>}
       {error && <p className="admin-form-error" role="alert">{error}</p>}
       <section className="admin-day-workspace" role="tabpanel" id={`${tabsId}-panel`} aria-labelledby={`${tabsId}-${tab}`}>
@@ -116,6 +118,9 @@ export function AdminReturnsPanel({ accessToken }: { accessToken: string }) {
           ) : items.map((item) => {
             const parcel = item.package
             const contact = parcel.pickupContact?.trim() || parcel.ownerPhone
+            const courierContact = parcel.followUpCourierId || parcel.followUpCourierName
+              ? parcel.followUpCourierContact : parcel.actualCourierContact
+            const completedAt = parcel.followUpReturnCompletedAt ?? parcel.returnCompletedAt
             return (
               <article key={parcel.packageId} className="admin-day-package admin-postponed-package">
                 <div className="admin-day-package__identity">
@@ -135,17 +140,24 @@ export function AdminReturnsPanel({ accessToken }: { accessToken: string }) {
                 </div>
                 <div>
                   <small><Bike aria-hidden="true" />Livreur</small>
-                  <strong>{parcel.actualCourierName || parcel.distributorCourierName || 'Non renseigné'}</strong>
-                  {parcel.actualCourierContact && <em>{parcel.actualCourierContact}</em>}
+                  <strong>{parcel.followUpCourierName || parcel.actualCourierName || parcel.distributorCourierName || 'Non renseigné'}</strong>
+                  {courierContact && <em>{courierContact}</em>}
                 </div>
                 {showHistory ? (
                   <div className="admin-return-confirmation">
                     <small><CheckCircle2 aria-hidden="true" />Remis au vendeur</small>
-                    {parcel.returnCompletedAt && <strong><time dateTime={parcel.returnCompletedAt}>
-                      {confirmedAt.format(new Date(parcel.returnCompletedAt))}
+                    {completedAt && <strong><time dateTime={completedAt}>
+                      {confirmedAt.format(new Date(completedAt))}
                     </time></strong>}
                   </div>
                 ) : <div className="admin-day-package__actions">
+                  {typeof item.reportClosed === 'boolean' && !completedAt && !parcel.carriedForwardToPackageId && (
+                    <Button tone="admin" variant="secondary" size="small" disabled={loading || saving}
+                      aria-label={`Reporter le colis de ${parcel.recipientName}`}
+                      onClick={() => { setPostponeTarget(item); setSuccess(undefined) }}>
+                      <CalendarClock aria-hidden="true" />Reporter
+                    </Button>
+                  )}
                   <Button tone="admin" size="small" disabled={loading || saving}
                     aria-label={`Retour effectué pour ${parcel.recipientName} à ${parcel.ownerDisplayName}`}
                     onClick={() => { setSelected(item); setDialogError(undefined); setSuccess(undefined) }}>
@@ -162,6 +174,16 @@ export function AdminReturnsPanel({ accessToken }: { accessToken: string }) {
             data={history.data} onChange={history.change} disabled={loading} />
         )}
       </section>
+      {postponeTarget && <PackageFollowUpDialog target="POSTPONED" item={postponeTarget}
+        accessToken={accessToken} onClose={() => setPostponeTarget(undefined)} onSaved={() => {
+          setPostponeTarget(undefined)
+          const message = postponeTarget.reportClosed
+            ? `Le colis de ${postponeTarget.package.recipientName} est dans Reportés.`
+            : `Le colis de ${postponeTarget.package.recipientName} apparaîtra dans Reportés après clôture.`
+          setSuccess({ title: 'Colis reporté', message })
+          pending.remove(postponeTarget.package.packageId)
+          void pending.load()
+        }} />}
       {selected && <ConfirmDialog title="Confirmer la remise au vendeur ?" confirmLabel="Confirmer le retour"
         busy={saving} onClose={() => setSelected(undefined)} onConfirm={() => void confirmReturn()}>
         <p>Le colis de <strong>{selected.package.recipientName}</strong> du {formatDate(selected.serviceDate)} a bien été remis à <strong>{selected.package.ownerDisplayName}</strong> ?</p>

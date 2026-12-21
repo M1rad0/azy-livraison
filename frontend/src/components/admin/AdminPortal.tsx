@@ -274,7 +274,7 @@ export function AdminPortal({ accessToken }: { accessToken: string }) {
       {tab === 'finance' && <AdminFinancePanel accessToken={accessToken} couriers={couriers} initialDate={dispatchDate} />}
       {tab === 'finance-legacy-clients' && <LegacyFinancePanel key="legacy-clients" accessToken={accessToken} couriers={couriers} initialDate={dispatchDate} initialView="CLIENTS" />}
       {tab === 'finance-legacy-couriers' && <LegacyFinancePanel key="legacy-couriers" accessToken={accessToken} couriers={couriers} initialDate={dispatchDate} initialView="COURIERS" />}
-      {tab === 'postponed' && <AdminPostponedPackagesPanel accessToken={accessToken} onChanged={() => { void loadPending(); void loadDispatchDay() }} />}
+      {tab === 'postponed' && <AdminPostponedPackagesPanel accessToken={accessToken} couriers={couriers} onChanged={() => { void loadPending(); void loadDispatchDay() }} />}
       {tab === 'returns' && <AdminReturnsPanel accessToken={accessToken} />}
       {tab === 'clients' && <AdminClientsPanel accessToken={accessToken} onExpressCreated={() => { setExpressRefreshKey((value) => value + 1); openTab('express') }} />}
       {tab === 'couriers' && <AdminCouriersPanel accessToken={accessToken} couriers={couriers} presets={presets} onSaved={upsertCourier} />}
