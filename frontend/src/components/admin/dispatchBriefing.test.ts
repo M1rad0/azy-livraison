@@ -30,13 +30,19 @@ describe('dispatch briefing model', () => {
   })
   it('rappelle au détenteur de ramener le colis sans réinventer une récupération vendeur', () => {
     const draft = allocatedFixture()
+    // p1 has joined p2's request. Jean collects p2, but Baptiste still holds p1.
+    draft.collections = [{ pickupId: 'r1', courierId: 'c2', order: 0 }, { pickupId: 'r2', courierId: 'c2', order: 1 }]
     draft.packages = draft.packages.map((item) => item.packageId === 'p1' ? { ...item, heldByCourierId: 'c1',
       destination: { ...item.destination, label: 'Portail bleu', query: 'Adresse détaillée, Tana, Madagascar' },
       deliveryComment: 'Appeler avant de sonner.' } : item)
     const model = buildDispatchBriefing(draft)
     const giver = model.couriers.find((item) => item.courier.courierId === 'c1')!
     const receiver = model.couriers.find((item) => item.courier.courierId === 'c3')!
-    expect(giver.pickups.flatMap((item) => item.packages).some((item) => item.packageId === 'p1')).toBe(false)
+    expect(model.warnings).toEqual([])
+    const collector = model.couriers.find((item) => item.courier.courierId === 'c2')!
+    expect(collector.pickups[0].packages.map((item) => item.packageId)).toEqual(['p2'])
+    expect(giver.pickups).toEqual([])
+    expect(generateCourierBriefing(collector, draft.serviceDate)).not.toContain('Portail bleu')
     expect(generateCourierBriefing(giver, draft.serviceDate)).toContain('Ramener le colis : Portail bleu')
     const text = generateCourierBriefing(receiver, draft.serviceDate)
     expect(receiver.deliveries.some((item) => item.packageId === 'p1')).toBe(true)
