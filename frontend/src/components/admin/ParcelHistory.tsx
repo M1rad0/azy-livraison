@@ -1,5 +1,5 @@
 import { useCallback, useState, type FormEvent } from 'react'
-import { PackageSearch, Search } from 'lucide-react'
+import { Package, PackageSearch, Search, Zap } from 'lucide-react'
 import { parcelHistory, type ParcelHistoryFilters } from '../../api/admin'
 import type { CashListFilters } from '../../api/cashLedger'
 import { Button } from '../Button'
@@ -64,10 +64,18 @@ export function ParcelHistory({ accessToken }: { accessToken: string }) {
       ? <div className="admin-empty"><PackageSearch aria-hidden="true" /><strong>Aucun colis trouvé</strong></div>
       : list.items.map(p => <details key={p.id} className="parcel-history__row">
         <summary>
-          <span><small>{p.kind === 'EXPRESS' ? 'Express' : 'Normale'}</small><strong>{formatDate(p.serviceDate)}</strong></span>
+          <span>
+            <span className={`admin-chip is-${p.kind.toLowerCase()}`}>
+              {p.kind === 'EXPRESS' ? <><Zap aria-hidden="true" />Express</> : <><Package aria-hidden="true" />Normale</>}
+            </span>
+            <strong>{formatDate(p.serviceDate)}</strong>
+          </span>
           <span><small>Retrait · {p.seller}</small><strong>{p.pickup}</strong>{p.pickupTime?.slice(0, 5)} {p.pickupContact}</span>
           <span><small>Livraison · {p.recipient}</small><strong>{p.destination}</strong>{p.contact}</span>
-          <span><strong>{labels[p.status] ?? p.status}</strong>{p.courier}</span>
+          <span>
+            <span className={`admin-outcome-chip is-${p.status.toLowerCase()}`}>{labels[p.status] ?? p.status}</span>
+            {p.courier}
+          </span>
         </summary>
         <div>
           <span><small>Création</small>{dateTime.format(new Date(p.createdAt))}<small>Référence</small>{p.id}</span>

@@ -13,12 +13,26 @@ it('starts with all dates, combines pickup and date filters, and expands pickup 
   vi.stubGlobal('fetch', fetchMock)
   render(<ParcelHistory accessToken="test" />)
   fireEvent.click(await screen.findByText('Ivato', { selector: 'summary strong' }))
+  expect(screen.getByText('Express', { selector: 'summary .admin-chip' })).toHaveClass('is-express')
+  expect(screen.getByText('Livré', { selector: 'summary .admin-outcome-chip' })).toHaveClass('is-delivered')
   expect(screen.getByText('Portail bleu')).toBeVisible()
   expect(fetchMock.mock.calls[0][0]).toBe('/api/admin/delivery-packages/history?page=0&size=20')
   fireEvent.change(screen.getByLabelText('Lieu de retrait'), { target: { value: 'Analakely' } })
   fireEvent.change(screen.getByLabelText('Du'), { target: { value: '2024-09-01' } })
   fireEvent.click(screen.getByRole('button', { name: 'Rechercher' }))
   await waitFor(() => expect(fetchMock.mock.calls[1][0]).toContain('from=2024-09-01&pickup=Analakely'))
+})
+
+it('shows the normal service and a completed return separately from the courier name', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+    items: [{ id: 'p2', serviceDate: '2024-09-02', createdAt: '2024-09-01T10:00:00Z', kind: 'NORMAL',
+      pickup: 'Analakely', recipient: 'Jean', destination: 'Ivato', amount: 5000, status: 'RETURNED', courier: 'Baptiste' }],
+    page: 0, size: 20, totalElements: 1, totalPages: 1,
+  })))
+  render(<ParcelHistory accessToken="test" />)
+  expect(await screen.findByText('Normale', { selector: 'summary .admin-chip' })).toHaveClass('is-normal')
+  expect(screen.getByText('Rendu au vendeur', { selector: 'summary .admin-outcome-chip' })).toHaveClass('is-returned')
+  expect(screen.getByText('Baptiste')).toBeVisible()
 })
 
 it('keeps applied courier and states while paging, then clears all filters', async () => {
