@@ -48,6 +48,8 @@ class ClientProfileApiIntegrationTest {
                         .content("""
                                 {
                                   "displayName": "Client Modifié",
+                                  "facebookName": " Boutique Soa ",
+                                  "facebookUrl": "https://www.facebook.com/boutique.soa",
                                   "phone": "+261 33 11 222 33",
                                   "defaultPickup": {
                                     "label": "Boutique Analakely",
@@ -60,6 +62,8 @@ class ClientProfileApiIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.displayName").value("Client Modifié"))
                 .andExpect(jsonPath("$.phone").value("+261 33 11 222 33"))
+                .andExpect(jsonPath("$.facebookName").value("Boutique Soa"))
+                .andExpect(jsonPath("$.facebookUrl").value("https://www.facebook.com/boutique.soa"))
                 .andExpect(jsonPath("$.defaultPickup.label").value("Boutique Analakely"))
                 .andExpect(jsonPath("$.defaultPickup.destinationQuery").value("Analakely, Antananarivo"))
                 .andExpect(jsonPath("$.defaultPickup.latitude").value(-18.9089))

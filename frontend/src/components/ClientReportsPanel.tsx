@@ -1,3 +1,4 @@
+import { SellerFacebook } from './SellerFacebook'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowLeft,
@@ -277,6 +278,7 @@ export function ClientReportsPanel({ accessToken }: { accessToken: string }) {
                   <div className="client-report-detail__identity">
                     <p className="eyebrow">Rapport client</p>
                     <h2>{report.clientDisplayName}</h2>
+                    <SellerFacebook seller={report} />
                   </div>
                   <div className="client-report-detail__meta">
                     <time dateTime={report.serviceDate}>{formatDate(report.serviceDate)}</time>

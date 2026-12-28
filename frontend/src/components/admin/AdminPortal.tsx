@@ -1,3 +1,5 @@
+import { PackageSearch } from 'lucide-react'
+import { ParcelHistory } from './ParcelHistory'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { BadgeDollarSign, Banknote, Bike, Boxes, CalendarClock, ClipboardCheck, MessageSquareText, PackageCheck, Settings2, Sparkles, TriangleAlert, UsersRound, WalletCards, Zap } from 'lucide-react'
 import {
@@ -35,10 +37,11 @@ import { AdminReturnsPanel } from './AdminReturnsPanel'
 import { usePortalNavigation } from '../PortalShell'
 import './AdminPortal.css'
 
-type AdminTab = 'queue' | 'express' | 'dispatch' | 'payouts' | 'briefing' | 'day' | 'postponed' | 'returns' | 'finance' | 'finance-legacy-clients' | 'finance-legacy-couriers' | 'clients' | 'couriers' | 'pricing' | 'settings'
+type AdminTab = 'parcel-history' | 'queue' | 'express' | 'dispatch' | 'payouts' | 'briefing' | 'day' | 'postponed' | 'returns' | 'finance' | 'finance-legacy-clients' | 'finance-legacy-couriers' | 'clients' | 'couriers' | 'pricing' | 'settings'
 
 const tabs = [
   { id: 'queue', label: 'File d’attente', detail: 'Demandes et colis', icon: Boxes },
+  { id: 'parcel-history', label: 'Historique colis', detail: 'Toutes les dates', icon: PackageSearch },
   { id: 'express', label: 'Express', detail: 'Traitement immédiat', icon: Zap },
   { id: 'dispatch', label: 'Dispatch', detail: 'Affectations et tournées', icon: Sparkles },
   { id: 'payouts', label: 'Versements', detail: 'Préparer les versements', icon: Banknote },
@@ -204,6 +207,7 @@ export function AdminPortal({ accessToken }: { accessToken: string }) {
         </nav>
       )}
 
+      {tab === 'parcel-history' && <ParcelHistory accessToken={accessToken} />}
       {tab === 'queue' && (
         <AdminQueuePanel
           accessToken={accessToken}

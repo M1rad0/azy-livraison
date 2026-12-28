@@ -71,6 +71,11 @@ public final class DailyReportXlsxRenderer {
             Styles styles = new Styles(workbook);
             Sheet sheet = workbook.createSheet("Rapport client");
             clientHeader(sheet, styles, client.displayName(), report.serviceDate());
+            if (client.facebookName() != null) {
+                Row social = sheet.createRow(2);
+                text(social, 0, "Facebook : " + client.facebookName(), styles.body);
+                sheet.addMergedRegion(new CellRangeAddress(2, 2, 0, 7));
+            }
 
             int rowIndex = 3;
             rowIndex = clientSection(sheet, styles, rowIndex, "Synthèse", 8);

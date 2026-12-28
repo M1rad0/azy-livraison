@@ -749,6 +749,26 @@ class DeliveryRequestApiIntegrationTest {
                 .andExpect(status().isOk());
     }
 
+    @Test
+    void searchesAcrossSellersAndDatesAtPackageLevelWithoutExposingOtherAccountsToClients() throws Exception {
+        createSinglePackage(true);
+        createRequestId(CLIENT_TWO_ID, "2099-08-25");
+        String path = "/api/admin/delivery-packages/history";
+        mockMvc.perform(get(path).with(client(CLIENT_ONE_ID))).andExpect(status().isForbidden());
+        mockMvc.perform(get(path).with(admin()).param("size", "1"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(3))
+                .andExpect(jsonPath("$.totalPages").value(3))
+                .andExpect(jsonPath("$.items[0].serviceDate").value("2099-08-25"));
+        mockMvc.perform(get(path).with(admin()).param("from", "2099-08-24").param("to", "2099-08-24")
+                        .param("pickup", "analakely").param("query", "sOa"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(1))
+                .andExpect(jsonPath("$.items[0].recipient").value("Soa"));
+        mockMvc.perform(get(path).with(admin()).param("pickup", "%"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(0));
+        mockMvc.perform(get(path).with(admin()).param("from", "2099-08-25").param("to", "2099-08-24"))
+                .andExpect(status().isBadRequest());
+    }
+
     private tools.jackson.databind.JsonNode createSinglePackage(boolean twoPackages) throws Exception {
         return objectMapper.readTree(mockMvc.perform(post("/api/client/delivery-requests").with(client(CLIENT_ONE_ID))
                         .contentType(MediaType.APPLICATION_JSON).content(requestJson(false, twoPackages)))

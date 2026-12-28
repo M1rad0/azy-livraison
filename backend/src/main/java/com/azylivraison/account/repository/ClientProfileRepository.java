@@ -40,7 +40,7 @@ public class ClientProfileRepository {
         List<ClientProfile> profiles = jdbcTemplate.query("""
                 SELECT account_id, default_pickup_label, default_pickup_query,
                        default_pickup_latitude, default_pickup_longitude,
-                       express_delivery_enabled, version
+                       express_delivery_enabled, version, facebook_name, facebook_url
                 FROM client_profile
                 WHERE account_id = ?
                 """, (resultSet, rowNumber) -> {
@@ -60,9 +60,19 @@ public class ClientProfileRepository {
                             resultSet.getBoolean("express_delivery_enabled"),
                             findContactNumbers(accountId),
                             findPayoutDestinations(accountId),
-                            resultSet.getLong("version"));
+                            resultSet.getLong("version"), resultSet.getString("facebook_name"), resultSet.getString("facebook_url"));
                 }, accountId);
         return profiles.stream().findFirst();
+    }
+
+    // Omitted fields from older clients are left alone; an empty string explicitly clears the value.
+    public void updateFacebook(UUID id, String name, String url) {
+        if (name == null && url == null) return;
+        jdbcTemplate.update("""
+                UPDATE client_profile SET facebook_name = NULLIF(TRIM(COALESCE(?, facebook_name)), ''),
+                    facebook_url = NULLIF(TRIM(COALESCE(?, facebook_url)), '')
+                WHERE account_id = ?
+                """, name, url, id);
     }
 
     public boolean updateExpressDeliveryPermission(UUID accountId, boolean enabled, long expectedVersion) {

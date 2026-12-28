@@ -1,3 +1,4 @@
+import { FacebookFields } from './SellerFacebook'
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import {
   ArrowRight,
@@ -228,6 +229,7 @@ function ClientProfilePanel({
   welcome?: boolean
 }) {
   const [displayName, setDisplayName] = useState(profile.displayName)
+  const [facebook, setFacebook] = useState({ facebookName: profile.facebookName, facebookUrl: profile.facebookUrl })
   const [defaultPickup, setDefaultPickup] = useState<Location>(() => asPickerLocation(profile.defaultPickup))
   const [saving, setSaving] = useState(false)
   const [message, setMessage] = useState<string>()
@@ -267,6 +269,7 @@ function ClientProfilePanel({
     try {
       const saved = await updateClientProfile({
         displayName: displayName.trim(),
+        facebookName: facebook.facebookName?.trim(), facebookUrl: facebook.facebookUrl?.trim(),
         phone: normalizePhoneNumber(profile.phone),
         defaultPickup: hasDefaultPickup ? {
           label: defaultPickup.label?.trim() || defaultPickup.destinationQuery?.trim() || 'Point de retrait',
@@ -317,6 +320,7 @@ function ClientProfilePanel({
             </div>
             <div className="client-form-grid">
               <label className="client-field"><span>Nom affiché</span><input value={displayName} maxLength={150} onChange={(event) => setDisplayName(event.target.value)} /></label>
+              <FacebookFields value={facebook} change={patch => setFacebook({ ...facebook, ...patch })} />
               <label className="client-field client-field--readonly"><span>Téléphone principal</span><PhoneInput aria-label="Téléphone principal" value={profile.phone} readOnly /><small>Modifiez ce numéro dans la liste de contacts ci-dessous.</small></label>
             </div>
             <label className="client-field client-field--readonly"><span>Identifiant</span><input value={profile.username} readOnly /></label>

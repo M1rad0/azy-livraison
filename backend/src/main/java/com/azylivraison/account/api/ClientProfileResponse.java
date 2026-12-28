@@ -16,7 +16,7 @@ public record ClientProfileResponse(
         boolean expressDeliveryEnabled,
         List<ContactNumberResponse> contactNumbers,
         List<PayoutDestinationResponse> payoutDestinations,
-        long version) {
+        long version, String facebookName, String facebookUrl) {
 
     public static ClientProfileResponse from(Account account, ClientProfile profile) {
         return new ClientProfileResponse(
@@ -28,7 +28,7 @@ public record ClientProfileResponse(
                 profile.expressDeliveryEnabled(),
                 profile.contactNumbers().stream().map(ContactNumberResponse::from).toList(),
                 profile.payoutDestinations().stream().map(PayoutDestinationResponse::from).toList(),
-                profile.version());
+                profile.version(), profile.facebookName(), profile.facebookUrl());
     }
 
     public record ContactNumberResponse(

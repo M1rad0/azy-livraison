@@ -129,6 +129,8 @@ export interface AdminQueue {
 }
 
 export interface AdminClient {
+  facebookName?: string | null
+  facebookUrl?: string | null
   accountId: string
   username: string
   displayName: string
@@ -147,6 +149,8 @@ export interface AdminClient {
 }
 
 export interface AdminClientInput {
+  facebookName?: string | null
+  facebookUrl?: string | null
   username: string
   displayName: string
   phone: string
@@ -1397,6 +1401,22 @@ export function listPostponedPackages(accessToken: string, query = '', signal?: 
 export function listPendingReturns(accessToken: string, query = '', signal?: AbortSignal) {
   const suffix = query.trim() ? `?query=${encodeURIComponent(query.trim())}` : ''
   return adminRequest<DatedOperationPackage[]>(`delivery-packages/returns${suffix}`, accessToken, { signal })
+}
+
+export interface HistoricalParcel {
+  id: string; serviceDate: string; createdAt: string; kind: DeliveryRequestKind; seller: string
+  pickup: string; pickupAddress?: string; pickupTime?: string; pickupContact?: string; pickupNote?: string
+  recipient: string; contact: string; destination: string; destinationAddress?: string; comment?: string
+  courier?: string; status: string; amount: number
+}
+
+export function parcelHistory(token: string, filters: import('./cashLedger').CashListFilters, pickup: string, signal: AbortSignal) {
+  const params = new URLSearchParams({ page: String(filters.page), size: String(filters.size) })
+  if (filters.from) params.set('from', filters.from)
+  if (filters.to) params.set('to', filters.to)
+  if (filters.q.trim()) params.set('query', filters.q.trim())
+  if (pickup.trim()) params.set('pickup', pickup.trim())
+  return adminRequest<import('./cashLedger').CashPage<HistoricalParcel>>('delivery-packages/history?' + params, token, { signal })
 }
 
 export function listReturnHistory(

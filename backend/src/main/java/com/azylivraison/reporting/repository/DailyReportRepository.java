@@ -84,7 +84,7 @@ public class DailyReportRepository {
                 day,
                 packages,
                 context,
-                clientIdentities(accountIds),
+                clientIdentities(accountIds, day),
                 successors(sourcePackageIds));
     }
 
@@ -138,16 +138,20 @@ public class DailyReportRepository {
                         "Les métadonnées de la journée clôturée sont absentes."));
     }
 
-    private Map<UUID, ClientIdentity> clientIdentities(Set<UUID> accountIds) {
+    private Map<UUID, ClientIdentity> clientIdentities(Set<UUID> accountIds, OperationDay day) {
         if (accountIds.isEmpty()) return Map.of();
         Map<UUID, ClientIdentity> identities = new LinkedHashMap<>();
         jdbcTemplate.query("""
-                SELECT id, username
-                FROM app_account
-                WHERE id IN (:accountIds)
-                """, new MapSqlParameterSource("accountIds", accountIds), resultSet -> {
+                SELECT a.id, a.username, s.facebook_name, s.facebook_url
+                FROM app_account a
+                LEFT JOIN delivery_operation_client_snapshot s ON s.account_id = a.id
+                    AND s.service_date = :date AND s.closure_revision = :revision
+                WHERE a.id IN (:accountIds)
+                """, new MapSqlParameterSource("accountIds", accountIds)
+                .addValue("date", day.serviceDate()).addValue("revision", day.closureRevision()), resultSet -> {
                     UUID accountId = resultSet.getObject("id", UUID.class);
-                    identities.put(accountId, new ClientIdentity(accountId, resultSet.getString("username")));
+                    identities.put(accountId, new ClientIdentity(accountId, resultSet.getString("username"),
+                            resultSet.getString("facebook_name"), resultSet.getString("facebook_url")));
                 });
         return Map.copyOf(identities);
     }
@@ -196,7 +200,7 @@ public class DailyReportRepository {
             int sourcePlanCount) {
     }
 
-    public record ClientIdentity(UUID accountId, String username) {
+    public record ClientIdentity(UUID accountId, String username, String facebookName, String facebookUrl) {
     }
 
     public record SuccessorDetails(

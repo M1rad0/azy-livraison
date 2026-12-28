@@ -22,7 +22,18 @@ public record AdminClientRequest(
         @Size(max = 20) List<@NotNull @Valid Item> payoutDestinations,
         @Size(min = 1, max = 20) List<UpdateClientContactNumbersRequest.@NotNull @Valid Item> contactNumbers,
         @Valid DefaultPickupRequest defaultPickup,
-        Boolean clearDefaultPickup) {
+        Boolean clearDefaultPickup,
+        @Size(max = 150) String facebookName,
+        @Size(max = 1000) @jakarta.validation.constraints.Pattern(
+                regexp = "(?i)^(?:https://(?:www\\.|m\\.|web\\.)?facebook\\.com/[^\\s]+)?$",
+                message = "Indiquez un lien de page https://www.facebook.com/…") String facebookUrl) {
+
+    public AdminClientRequest(String username, String displayName, String phone, Boolean enabled,
+            Boolean expressDeliveryEnabled, String temporaryPassword, Long version, List<Item> payouts,
+            List<UpdateClientContactNumbersRequest.Item> contacts, DefaultPickupRequest pickup, Boolean clear) {
+        this(username, displayName, phone, enabled, expressDeliveryEnabled, temporaryPassword, version,
+                payouts, contacts, pickup, clear, null, null);
+    }
 
     public AdminClientRequest(String username, String displayName, String phone, Boolean enabled,
             Boolean expressDeliveryEnabled, String temporaryPassword, Long version, List<Item> payoutDestinations) {

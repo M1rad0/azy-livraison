@@ -44,11 +44,18 @@ public class ClientProfileService {
             String displayName,
             String phone,
             DefaultPickupRequest pickupRequest) {
+        return update(username, displayName, phone, pickupRequest, null, null);
+    }
+
+    @Transactional
+    public ProfileSnapshot update(String username, String displayName, String phone,
+            DefaultPickupRequest pickupRequest, String facebookName, String facebookUrl) {
         Account account = clientAccount(username);
         DefaultPickupLocation pickup = normalizePickup(pickupRequest);
         accountRepository.updateProfile(account.id(), displayName.trim(), phone.trim());
         clientProfileRepository.updatePrimaryContact(account.id(), phone.trim());
         clientProfileRepository.updateDefaultPickup(account.id(), pickup);
+        clientProfileRepository.updateFacebook(account.id(), facebookName, facebookUrl);
         return get(username);
     }
 

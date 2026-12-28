@@ -75,9 +75,11 @@ public final class DailyReportPdfRenderer {
             List<PackageLine> packages) {
         try (PDDocument document = new PDDocument(); ByteArrayOutputStream output = new ByteArrayOutputStream()) {
             PdfWriter writer = new PdfWriter(document, report, "Rapport client", text(client.displayName()));
+            writer.facebookName = client.facebookName();
             writer.openPage();
 
             writeClientTotals(writer, client.totals());
+            writer.gap(8);
             if (client.phone() != null && !client.phone().isBlank()) {
                 writer.line("Contact", client.phone().strip());
             }
@@ -312,6 +314,7 @@ public final class DailyReportPdfRenderer {
         private final String title;
         private final boolean clientView;
         private final String clientName;
+        private String facebookName;
         private final PDRectangle pageSize;
         private final float top;
         private final float width;
@@ -366,7 +369,8 @@ public final class DailyReportPdfRenderer {
             content = new PDPageContentStream(document, page);
             pageNumber++;
 
-            float headerHeight = clientView ? 124 : 112;
+            List<String> facebookLines = facebookName == null ? List.of() : wrap(safe(facebookName), regular, 11, width - 22);
+            float headerHeight = clientView ? 124 + facebookLines.size() * 16 : 112;
             content.setNonStrokingColor(new Color(NAVY_RED, NAVY_GREEN, NAVY_BLUE));
             content.addRect(0, pageSize.getHeight() - headerHeight, pageSize.getWidth(), headerHeight);
             content.fill();
@@ -377,6 +381,17 @@ public final class DailyReportPdfRenderer {
             if (clientView) {
                 drawText("Rapport client", MARGIN, top - 35, regular, 9, 220, 230, 238);
                 drawClientName();
+                if (!facebookLines.isEmpty()) {
+                    float baseline = pageSize.getHeight() - 124;
+                    content.setNonStrokingColor(new Color(24, 119, 242));
+                    content.addRect(MARGIN, baseline - 2, 14, 14);
+                    content.fill();
+                    drawText("f", MARGIN + 5, baseline - 1, bold, 14, 255, 255, 255);
+                    for (String line : facebookLines) {
+                        drawText(line, MARGIN + 20, baseline, regular, 11, 255, 255, 255);
+                        baseline -= 15;
+                    }
+                }
                 drawTextRight(DATE_LONG.format(report.serviceDate()), pageSize.getWidth() - MARGIN,
                         top - 51, bold, 17, 255, 255, 255);
             } else {

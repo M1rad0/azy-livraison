@@ -21,6 +21,27 @@ class DailyReportPdfRendererTest {
     private final DailyReportPdfRenderer renderer = new DailyReportPdfRenderer();
 
     @Test
+    void keepsTheSellerAndLongFacebookNameInTheClientHeader() throws Exception {
+        DailyReport source = DailyReportTestFixture.report();
+        ClientSummary original = source.clients().getFirst();
+        ClientSummary seller = new ClientSummary(original.accountId(), original.displayName(), original.username(),
+                original.phone(), original.totals(), "Rado Créations Madagascar " + "Boutique Antananarivo ".repeat(5),
+                "https://www.facebook.com/rado");
+        DailyReport report = new DailyReport(source.reportId(), source.serviceDate(), source.dispatchPlanId(),
+                source.hubLabel(), source.sourcePlanCount(), source.generatedAt(), source.closure(), source.totals(),
+                List.of(seller), source.couriers(), source.packages());
+        byte[] pdf = renderer.renderForClient(report, seller.accountId());
+        try (PDDocument document = Loader.loadPDF(pdf)) {
+            assertThat(new PDFTextStripper().getText(document)).contains("Boutique Rado", "Rado Créations Madagascar");
+        }
+        String preview = System.getProperty("azy.pdf.preview.dir");
+        if (preview != null) {
+            var directory = java.nio.file.Files.createDirectories(java.nio.file.Path.of(preview));
+            java.nio.file.Files.write(directory.resolve("facebook.pdf"), pdf);
+        }
+    }
+
+    @Test
     void showsRequestedWindowsAndInstructionsWithoutMixingThemWithEstimatedTimes() throws Exception {
         byte[] result = renderer.renderForClient(DailyReportTestFixture.withDeliveryInstructions(),
                 DailyReportTestFixture.CLIENT_ONE_ID);

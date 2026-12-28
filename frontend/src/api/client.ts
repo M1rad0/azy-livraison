@@ -18,6 +18,8 @@ export interface ClientDefaultPickup {
 }
 
 export interface ClientProfile {
+  facebookName?: string | null
+  facebookUrl?: string | null
   accountId: string
   username: string
   displayName: string
@@ -102,6 +104,8 @@ export interface ClientDailyReport {
   reportId: string
   serviceDate: string
   clientDisplayName: string
+  facebookName?: string | null
+  facebookUrl?: string | null
   clientPhone?: string | null
   totals: ClientReportTotals
   packages: ClientReportPackage[]
@@ -113,6 +117,8 @@ export interface ClientReportDownload {
 }
 
 export interface UpdateClientProfileInput {
+  facebookName?: string | null
+  facebookUrl?: string | null
   displayName: string
   phone: string
   defaultPickup: ClientDefaultPickup | null

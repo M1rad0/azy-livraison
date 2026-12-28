@@ -236,10 +236,11 @@ public class ClientClosureRepository {
             LocalDate serviceDate, int revision, UUID clientAccountId, Instant now) {
         jdbcTemplate.update("""
                 INSERT INTO delivery_operation_client_snapshot (
-                    service_date, closure_revision, account_id, display_name, phone, created_at
+                    service_date, closure_revision, account_id, display_name, phone, created_at, facebook_name, facebook_url
                 )
-                SELECT ?, ?, account.id, account.display_name, account.phone, ?
+                SELECT ?, ?, account.id, account.display_name, account.phone, ?, profile.facebook_name, profile.facebook_url
                 FROM app_account account
+                LEFT JOIN client_profile profile ON profile.account_id = account.id
                 WHERE account.id = ?
                   AND NOT EXISTS (
                       SELECT 1 FROM delivery_operation_client_snapshot snapshot
