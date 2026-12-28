@@ -1410,12 +1410,21 @@ export interface HistoricalParcel {
   courier?: string; status: string; amount: number
 }
 
-export function parcelHistory(token: string, filters: import('./cashLedger').CashListFilters, pickup: string, signal: AbortSignal) {
+export interface ParcelHistoryFilters {
+  pickup: string
+  courier: string
+  statuses: string[]
+}
+
+export function parcelHistory(token: string, filters: import('./cashLedger').CashListFilters,
+  { pickup, courier, statuses }: ParcelHistoryFilters, signal: AbortSignal) {
   const params = new URLSearchParams({ page: String(filters.page), size: String(filters.size) })
   if (filters.from) params.set('from', filters.from)
   if (filters.to) params.set('to', filters.to)
   if (filters.q.trim()) params.set('query', filters.q.trim())
   if (pickup.trim()) params.set('pickup', pickup.trim())
+  if (courier.trim()) params.set('courier', courier.trim())
+  for (const status of statuses) params.append('status', status)
   return adminRequest<import('./cashLedger').CashPage<HistoricalParcel>>('delivery-packages/history?' + params, token, { signal })
 }
 

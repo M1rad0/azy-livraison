@@ -1,6 +1,6 @@
 import { useCallback, useState, type FormEvent } from 'react'
 import { PackageSearch, Search } from 'lucide-react'
-import { parcelHistory } from '../../api/admin'
+import { parcelHistory, type ParcelHistoryFilters } from '../../api/admin'
 import type { CashListFilters } from '../../api/cashLedger'
 import { Button } from '../Button'
 import { formatAriary, formatDate } from './adminHelpers'
@@ -8,21 +8,22 @@ import { FinanceListPagination, useFinanceList } from './FinanceListControls'
 import './ParcelHistory.css'
 
 const labels: Record<string, string> = {
-  DELIVERED: 'Livré', CANCELLED: 'Annulé', POSTPONED: 'Reporté', RETURN_TO_SENDER: 'À retourner',
-  OMITTED: 'Omis du rapport', RETURNED: 'Rendu au vendeur', RESCHEDULED: 'Reprogrammé',
   PENDING: 'En attente', DISPATCHED: 'Dispatché', UNASSIGNED: 'Non affecté',
+  DELIVERED: 'Livré', POSTPONED: 'Reporté', RESCHEDULED: 'Reprogrammé',
+  RETURN_TO_SENDER: 'À retourner', RETURNED: 'Rendu au vendeur', CANCELLED: 'Annulé', OMITTED: 'Omis du rapport',
 }
-const empty = { q: '', pickup: '', from: '', to: '' }
+const initialFilters: ParcelHistoryFilters = { pickup: '', courier: '', statuses: [] }
+const empty = { q: '', from: '', to: '', ...initialFilters }
 const dateTime = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Indian/Antananarivo' })
 
 export function ParcelHistory({ accessToken }: { accessToken: string }) {
   const [draft, setDraft] = useState(empty)
-  const [pickup, setPickup] = useState('')
+  const [applied, setApplied] = useState(initialFilters)
   const load = useCallback((filters: CashListFilters, signal: AbortSignal) =>
-    parcelHistory(accessToken, filters, pickup, signal), [accessToken, pickup])
+    parcelHistory(accessToken, filters, applied, signal), [accessToken, applied])
   const list = useFinanceList(load)
-  function apply({ pickup, ...filters }: typeof empty) {
-    setPickup(pickup)
+  function apply({ pickup, courier, statuses, ...filters }: typeof empty) {
+    setApplied({ pickup, courier, statuses })
     list.change(filters)
   }
   function submit(event: FormEvent) {
@@ -42,8 +43,21 @@ export function ParcelHistory({ accessToken }: { accessToken: string }) {
         <input type="search" placeholder="Libellé ou adresse" value={draft.pickup} maxLength={200} onChange={e => setDraft({ ...draft, pickup: e.target.value })} /></label>
       <label className="client-field"><span>Du</span><input type="date" value={draft.from} max={draft.to || undefined} onChange={e => setDraft({ ...draft, from: e.target.value })} /></label>
       <label className="client-field"><span>Au</span><input type="date" value={draft.to} min={draft.from || undefined} onChange={e => setDraft({ ...draft, to: e.target.value })} /></label>
-      <Button tone="admin" variant="secondary" size="small" type="button" onClick={() => { setDraft(empty); apply(empty) }}>Réinitialiser</Button>
-      <Button tone="admin" size="small" type="submit"><Search aria-hidden="true" />Rechercher</Button>
+      <label className="client-field"><span>Livreur</span>
+        <input type="search" placeholder="Nom du livreur" maxLength={200} value={draft.courier} onChange={e => setDraft({ ...draft, courier: e.target.value })} /></label>
+      <fieldset className="parcel-history__states">
+        <legend>États <span>· {draft.statuses.length || 'Tous'}</span></legend>
+        {Object.entries(labels).map(([status, label]) => <label key={status}>
+          <input type="checkbox" checked={draft.statuses.includes(status)}
+            onChange={e => setDraft({ ...draft, statuses: e.target.checked
+              ? [...draft.statuses, status] : draft.statuses.filter(value => value !== status) })} />
+          {label}
+        </label>)}
+      </fieldset>
+      <div className="parcel-history__actions">
+        <Button tone="admin" variant="secondary" size="small" type="button" onClick={() => { setDraft(empty); apply(empty) }}>Réinitialiser</Button>
+        <Button tone="admin" size="small" type="submit"><Search aria-hidden="true" />Rechercher</Button>
+      </div>
     </form>
     {list.error && <p role="alert" className="admin-form-error">{list.error}</p>}
     {list.loading ? <p role="status">Recherche en cours…</p> : !list.error && !list.items.length

@@ -561,6 +561,34 @@ class DailyWorkflowApiIntegrationTest {
     }
 
     @Test
+    void parcelHistoryFiltersDisplayedStatusAndCourierBeforePagination() throws Exception {
+        JsonNode request = createRequest(CLIENT_ID, SERVICE_DATE, 3);
+        UUID delivered = packageId(request, 0);
+        UUID postponed = packageId(request, 1);
+        installPlan(SERVICE_DATE, List.of(delivered, postponed, packageId(request, 2)));
+        updateOutcome(delivered, "DELIVERED", 30000L, 1);
+        updateOutcome(postponed, "POSTPONED", null, 1);
+        String path = "/api/admin/delivery-packages/history";
+
+        mockMvc.perform(get(path).with(admin()).param("status", "DELIVERED", "POSTPONED").param("size", "1"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(2))
+                .andExpect(jsonPath("$.totalPages").value(2)).andExpect(jsonPath("$.items.length()").value(1));
+        mockMvc.perform(get(path).with(admin()).param("status", "DELIVERED", "POSTPONED")
+                        .param("courier", " RéEL ").param("pickup", "Boutique").param("from", SERVICE_DATE.toString()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(1))
+                .andExpect(jsonPath("$.items[0].id").value(delivered.toString()))
+                .andExpect(jsonPath("$.items[0].courier").value("Livreur réel"));
+        mockMvc.perform(get(path).with(admin()).param("status", "POSTPONED").param("courier", "prévu"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(1))
+                .andExpect(jsonPath("$.items[0].id").value(postponed.toString()));
+        mockMvc.perform(get(path).with(admin()).param("status", "DISPATCHED"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(1));
+        mockMvc.perform(get(path).with(admin()).param("courier", "%"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(0));
+        mockMvc.perform(get(path).with(admin()).param("status", "UNKNOWN")).andExpect(status().isBadRequest());
+    }
+
+    @Test
     void returnHistoryIsAdminOnlyAndOnlyIncludesConfirmedHandBacksInReverseOrder() throws Exception {
         String history = "/api/admin/delivery-packages/returns/history";
         mockMvc.perform(get(history)).andExpect(status().isUnauthorized());

@@ -20,3 +20,29 @@ it('starts with all dates, combines pickup and date filters, and expands pickup 
   fireEvent.click(screen.getByRole('button', { name: 'Rechercher' }))
   await waitFor(() => expect(fetchMock.mock.calls[1][0]).toContain('from=2024-09-01&pickup=Analakely'))
 })
+
+it('keeps applied courier and states while paging, then clears all filters', async () => {
+  const fetchMock = vi.fn().mockImplementation(async () => Response.json({
+    items: [], page: 0, size: 20, totalElements: 24, totalPages: 2,
+  }))
+  vi.stubGlobal('fetch', fetchMock)
+  render(<ParcelHistory accessToken="test" />)
+  await screen.findByText('1–20 sur 24')
+  const courier = screen.getByLabelText('Livreur')
+  fireEvent.change(courier, { target: { value: '  Jean Paul ' } })
+  fireEvent.click(screen.getByLabelText('Livré'))
+  fireEvent.click(screen.getByLabelText('Reporté'))
+  fireEvent.click(screen.getByRole('button', { name: 'Rechercher' }))
+  const url = (page: number) => '/api/admin/delivery-packages/history?page=' + page + '&size=20'
+  const selected = '&courier=Jean+Paul&status=DELIVERED&status=POSTPONED'
+  await waitFor(() => expect(fetchMock.mock.calls[1][0]).toBe(url(0) + selected))
+  fireEvent.click(screen.getByLabelText('Reporté'))
+  const next = screen.getByRole('button', { name: 'Page suivante' })
+  await waitFor(() => expect(next).toBeEnabled())
+  fireEvent.click(next)
+  await waitFor(() => expect(fetchMock.mock.calls[2][0]).toBe(url(1) + selected))
+  fireEvent.click(screen.getByRole('button', { name: 'Réinitialiser' }))
+  await waitFor(() => expect(fetchMock.mock.calls[3][0]).toBe(url(0)))
+  expect(courier).toHaveValue('')
+  expect(screen.queryAllByRole('checkbox', { checked: true })).toHaveLength(0)
+})
