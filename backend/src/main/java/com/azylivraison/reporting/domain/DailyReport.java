@@ -81,7 +81,11 @@ public record DailyReport(
             String displayName,
             String username,
             String phone,
-            Totals totals) {
+            Totals totals, String facebookName, String facebookUrl) {
+
+        public ClientSummary(UUID accountId, String displayName, String username, String phone, Totals totals) {
+            this(accountId, displayName, username, phone, totals, null, null);
+        }
 
         public ClientSummary {
             Objects.requireNonNull(accountId, "accountId");

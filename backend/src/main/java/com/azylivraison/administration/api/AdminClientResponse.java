@@ -19,13 +19,13 @@ public record AdminClientResponse(
         boolean expressDeliveryEnabled,
         long version,
         List<ClientPayoutDestination> payoutDestinations,
-        List<ClientContactNumber> contactNumbers) {
+        List<ClientContactNumber> contactNumbers, String facebookName, String facebookUrl) {
 
     public static AdminClientResponse from(Account account, ClientProfile profile) {
         return new AdminClientResponse(
                 account.id(), account.username(), account.displayName(), account.phone(),
                 DefaultPickupResponse.from(profile.defaultPickup()), account.enabled(),
-                profile.expressDeliveryEnabled(), profile.version(), profile.payoutDestinations(), profile.contactNumbers());
+                profile.expressDeliveryEnabled(), profile.version(), profile.payoutDestinations(), profile.contactNumbers(), profile.facebookName(), profile.facebookUrl());
     }
 
     public record DefaultPickupResponse(

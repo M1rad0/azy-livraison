@@ -9,7 +9,12 @@ public record ClientProfile(
         boolean expressDeliveryEnabled,
         List<ClientContactNumber> contactNumbers,
         List<ClientPayoutDestination> payoutDestinations,
-        long version) {
+        long version, String facebookName, String facebookUrl) {
+
+    public ClientProfile(UUID accountId, DefaultPickupLocation defaultPickup, boolean expressDeliveryEnabled,
+            List<ClientContactNumber> contacts, List<ClientPayoutDestination> payouts, long version) {
+        this(accountId, defaultPickup, expressDeliveryEnabled, contacts, payouts, version, null, null);
+    }
 
     public ClientProfile {
         contactNumbers = List.copyOf(contactNumbers);

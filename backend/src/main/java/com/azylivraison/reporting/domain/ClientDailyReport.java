@@ -21,6 +21,8 @@ public record ClientDailyReport(
         LocalDate serviceDate,
         String clientDisplayName,
         String clientPhone,
+        String facebookName,
+        String facebookUrl,
         Totals totals,
         List<PackageLine> packages) {
 

@@ -59,6 +59,7 @@ public class AdminClientService {
         try {
             accounts.create(account);
             profiles.create(account.id());
+            profiles.updateFacebook(account.id(), request.facebookName(), request.facebookUrl());
             if (contacts == null) profiles.createPrimaryContact(account.id(), account.phone());
             else profiles.replaceContactNumbers(account.id(), contacts);
             if (Boolean.TRUE.equals(request.expressDeliveryEnabled()) || pickup != null) {
@@ -91,6 +92,7 @@ public class AdminClientService {
             throw new AdministrationConflictException("CLIENT_VERSION_CONFLICT",
                     "Ce client a ete modifie entre-temps. Rechargez la liste.");
         }
+        profiles.updateFacebook(accountId, request.facebookName(), request.facebookUrl());
         if (contacts != null) {
             profiles.replaceContactNumbers(accountId, contacts);
         } else if (!current.phone().equals(phone)) {

@@ -233,7 +233,8 @@ public class DailyReportService {
             ClientIdentity identity = source.clientIdentities().get(clientAccountId);
             clients = List.of(new ClientSummary(clientAccountId, first.ownerDisplayName(),
                     identity == null ? clientAccountId.toString() : identity.username(),
-                    first.ownerPhone(), totals(List.of())));
+                    first.ownerPhone(), totals(List.of()), identity == null ? null : identity.facebookName(),
+                    identity == null ? null : identity.facebookUrl()));
         }
         List<CourierSummary> couriers = courierSummaries(visibleSource);
         StringBuilder reportIdentity = new StringBuilder()
@@ -295,8 +296,8 @@ public class DailyReportService {
                     entry.getKey(),
                     first.ownerDisplayName(),
                     identity == null ? entry.getKey().toString() : identity.username(),
-                    first.ownerPhone(),
-                    totals(entry.getValue())));
+                    first.ownerPhone(), totals(entry.getValue()),
+                    identity == null ? null : identity.facebookName(), identity == null ? null : identity.facebookUrl()));
         }
         return List.copyOf(clients);
     }
@@ -462,7 +463,7 @@ public class DailyReportService {
                 clientReportId,
                 report.serviceDate(),
                 client.displayName(),
-                client.phone(),
+                client.phone(), client.facebookName(), client.facebookUrl(),
                 report.totals(),
                 report.packages().stream()
                         .map(item -> new ClientDailyReport.PackageLine(

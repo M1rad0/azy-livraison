@@ -1,3 +1,4 @@
+import { FacebookFields, SellerFacebook } from '../SellerFacebook'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ArrowLeft, KeyRound, LoaderCircle, MapPin, PackagePlus, Pencil, Save, Search, ShieldCheck, UserPlus, UserRound, UsersRound, WalletCards } from 'lucide-react'
 import {
@@ -23,6 +24,8 @@ import { errorMessage } from './adminHelpers'
 import './AdminClientsPanel.css'
 
 interface ClientDraft {
+  facebookName?: string | null
+  facebookUrl?: string | null
   username: string
   displayName: string
   enabled: boolean
@@ -69,7 +72,7 @@ export function AdminClientsPanel({ accessToken, onExpressCreated }: {
   const visible = useMemo(() => {
     const normalized = query.trim().toLocaleLowerCase('fr')
     if (!normalized) return clients
-    return clients.filter((client) => [client.displayName, client.username, client.phone]
+    return clients.filter((client) => [client.displayName, client.username, client.phone, client.facebookName ?? '']
       .some((value) => value.toLocaleLowerCase('fr').includes(normalized)))
   }, [clients, query])
 
@@ -101,6 +104,7 @@ export function AdminClientsPanel({ accessToken, onExpressCreated }: {
     setEditing(client)
     setDraft({
       username: client.username, displayName: client.displayName,
+      facebookName: client.facebookName, facebookUrl: client.facebookUrl,
       enabled: client.enabled, expressDeliveryEnabled: client.expressDeliveryEnabled,
     })
     setPayouts(payoutDestinationDrafts(client.payoutDestinations))
@@ -174,6 +178,7 @@ export function AdminClientsPanel({ accessToken, onExpressCreated }: {
     try {
       const input = {
         ...draft, username: draft.username.trim(), displayName: draft.displayName.trim(),
+        facebookName: draft.facebookName?.trim(), facebookUrl: draft.facebookUrl?.trim(),
         phone: normalizedContacts.find((item) => item.active)!.number,
         contactNumbers: normalizedContacts, payoutDestinations: destinations,
         defaultPickup: hasPickup ? {
@@ -262,6 +267,7 @@ export function AdminClientsPanel({ accessToken, onExpressCreated }: {
             <div className="client-section-heading"><span aria-hidden="true"><UserRound /></span><div><p className="eyebrow">Coordonnées</p><h2>Informations du compte</h2></div></div>
             <div className="client-form-grid">
               <label className="client-field"><span>Nom affiché</span><input value={draft.displayName} maxLength={150} autoComplete="organization" onChange={(event) => setDraft({ ...draft, displayName: event.target.value })} /></label>
+              <FacebookFields value={draft} change={patch => setDraft({ ...draft, ...patch })} />
               <label className="client-field client-field--readonly"><span>Téléphone principal</span><PhoneInput aria-label="Téléphone principal" value={contacts.find((contact) => contact.active)?.number ?? ''} readOnly /><small>Premier contact actif dans la liste ci-dessous.</small></label>
               <label className="client-field"><span>Identifiant</span><input disabled={Boolean(editing)} value={draft.username} maxLength={100} autoComplete="off" onChange={(event) => setDraft({ ...draft, username: event.target.value })} /></label>
             </div>
@@ -311,7 +317,7 @@ export function AdminClientsPanel({ accessToken, onExpressCreated }: {
           {visible.map((client) => (
             <article key={client.accountId} className={!client.enabled ? 'is-disabled' : undefined}>
               <span className="admin-client-avatar" aria-hidden="true">{client.displayName.slice(0, 2).toUpperCase()}</span>
-              <div className="admin-client-card__identity"><strong>{client.displayName}</strong><small>{client.username} · {client.phone}</small></div>
+              <div className="admin-client-card__identity"><strong>{client.displayName}</strong><small>{client.username} · {client.phone}</small><SellerFacebook seller={client} showLinkOnly /></div>
               <div className="admin-client-card__badges"><span>{client.enabled ? 'Actif' : 'Désactivé'}</span>{client.expressDeliveryEnabled && <span className="is-express">Express autorisé</span>}</div>
               <div className="admin-client-card__actions">
                 <button type="button" className="admin-button admin-button--ghost" onClick={() => openEdit(client)}><Pencil aria-hidden="true" />Gérer</button>

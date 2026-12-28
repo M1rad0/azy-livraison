@@ -35,7 +35,7 @@ public class ClientProfileController {
                 authentication.getName(),
                 request.displayName(),
                 request.phone(),
-                request.defaultPickup()));
+                request.defaultPickup(), request.facebookName(), request.facebookUrl()));
     }
 
     @PutMapping("/contact-numbers")
