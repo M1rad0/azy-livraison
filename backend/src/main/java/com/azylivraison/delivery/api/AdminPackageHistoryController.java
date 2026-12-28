@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.UUID;
 
 import org.springframework.http.HttpStatus;
@@ -31,6 +32,11 @@ public class AdminPackageHistoryController {
             String comment, String courier, String status, long amount) {}
     public record Page(List<Parcel> items, long totalElements, int page, int size, long totalPages) {}
 
+    public enum HistoryStatus {
+        PENDING, DISPATCHED, UNASSIGNED, DELIVERED, POSTPONED, RESCHEDULED,
+        RETURN_TO_SENDER, RETURNED, CANCELLED, OMITTED
+    }
+
     private static final String SOURCE = """
             FROM delivery_package p
             JOIN delivery_request r ON r.id = p.delivery_request_id
@@ -46,25 +52,27 @@ public class AdminPackageHistoryController {
             """;
     private static final String DATE = "COALESCE(plan.service_date, r.requested_date)";
     private static final String COURIER = "COALESCE(p.follow_up_courier_name, p.actual_delivery_courier_name, courier.courier_name)";
+    private static final String CURRENT_STATUS = """
+            CASE WHEN next_parcel.id IS NOT NULL THEN 'RESCHEDULED'
+                 WHEN p.cancelled_before_processing_at IS NOT NULL THEN 'CANCELLED'
+                 WHEN COALESCE(p.follow_up_return_completed_at, p.return_completed_at) IS NOT NULL THEN 'RETURNED'
+                 ELSE COALESCE(p.follow_up_outcome, p.final_outcome, p.status) END
+            """;
     private static final String SELECT = """
             SELECT p.id, COALESCE(plan.service_date, r.requested_date) AS activity_date, p.created_at,
                    r.request_kind, a.display_name, r.pickup_label, r.pickup_query, r.pickup_time,
                    COALESCE(NULLIF(r.pickup_contact, ''), a.phone) AS pickup_phone, r.pickup_note,
                    p.recipient_name, p.contact, p.destination_label, p.destination_query, p.delivery_comment,
-                   COALESCE(p.follow_up_courier_name, p.actual_delivery_courier_name, courier.courier_name) AS courier_name,
-                   CASE WHEN next_parcel.id IS NOT NULL THEN 'RESCHEDULED'
-                        WHEN p.cancelled_before_processing_at IS NOT NULL THEN 'CANCELLED'
-                        WHEN COALESCE(p.follow_up_return_completed_at, p.return_completed_at) IS NOT NULL THEN 'RETURNED'
-                        ELSE COALESCE(p.follow_up_outcome, p.final_outcome, p.status) END AS current_status,
-                   p.amount_to_collect_ariary
-            """;
+                   %s AS courier_name, %s AS current_status, p.amount_to_collect_ariary
+            """.formatted(COURIER, CURRENT_STATUS);
 
     @GetMapping("/api/admin/delivery-packages/history")
     @Transactional(readOnly = true)
     public Page history(@RequestParam(defaultValue = "") String query, @RequestParam(defaultValue = "") String pickup,
+            @RequestParam(defaultValue = "") String courier, @RequestParam(required = false) Set<HistoryStatus> status,
             @RequestParam(required = false) LocalDate from, @RequestParam(required = false) LocalDate to,
             @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "20") int size) {
-        if (page < 0 || size < 1 || size > 100 || query.length() > 200 || pickup.length() > 200
+        if (page < 0 || size < 1 || size > 100 || query.length() > 200 || pickup.length() > 200 || courier.length() > 200
                 || (from != null && to != null && from.isAfter(to))) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Filtres d’historique invalides.");
         }
@@ -72,6 +80,12 @@ public class AdminPackageHistoryController {
         List<Object> args = new ArrayList<>();
         if (from != null) { source.append(" AND ").append(DATE).append(" >= ?"); args.add(from); }
         if (to != null) { source.append(" AND ").append(DATE).append(" <= ?"); args.add(to); }
+        if (status != null && !status.isEmpty()) {
+            source.append(" AND ").append(CURRENT_STATUS).append(" IN (")
+                    .append(String.join(", ", Collections.nCopies(status.size(), "?"))).append(")");
+            status.forEach(state -> args.add(state.name()));
+        }
+        match(source, args, courier, COURIER);
         match(source, args, pickup, "r.pickup_label", "r.pickup_query");
         match(source, args, query, "CAST(p.id AS VARCHAR)", "p.recipient_name", "p.contact", "p.destination_label",
                 "p.destination_query", "a.display_name", "a.username", "a.phone", "profile.facebook_name",
