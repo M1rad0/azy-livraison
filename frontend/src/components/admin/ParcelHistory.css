@@ -1,23 +1,33 @@
 .parcel-history__filters { display: flex; flex-wrap: wrap; gap: .75rem; align-items: end; margin-bottom: 1rem; }
 .parcel-history__filters > label { flex: 1 1 9rem; min-width: 0; margin-top: 0; }
 .parcel-history__filters > label:has(input[type=search]) { flex: 2 1 12rem; }
-.parcel-history__states {
-  flex: 1 0 100%; min-width: 0; display: flex; flex-wrap: wrap; gap: .45rem;
-  margin: .25rem 0 0; padding: 0; border: 0; color: #4e606d; font-size: .75rem;
+.parcel-history__state-filter { position: relative; margin-right: auto; }
+.parcel-history__state-filter [aria-expanded=true] svg { transform: rotate(180deg); }
+.parcel-history__states:not([hidden]) {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr));
 }
-.parcel-history__states legend { padding: 0 0 .5rem; font-weight: 750; }
-.parcel-history__states legend span { font-weight: 500; }
+.parcel-history__states {
+  position: absolute; z-index: 10; left: 0; top: calc(100% + .4rem);
+  width: min(22rem, 100vw - 5rem); min-width: 0; max-height: min(18rem, 45dvh); overflow-y: auto;
+  gap: .2rem; margin: 0; padding: .4rem; color: var(--ink); font-size: .75rem;
+  background: var(--paper); border: 1px solid var(--line); border-radius: .85rem; box-shadow: var(--shadow-lg);
+}
 .parcel-history__states label {
-  display: inline-flex; align-items: center; gap: .4rem; padding: .45rem .65rem; cursor: pointer;
-  border: 1px solid #dae3eb; border-radius: .65rem; font-weight: 600;
+  display: flex; align-items: center; gap: .5rem; padding: .6rem; cursor: pointer;
+  border-radius: .55rem; font-weight: 600;
 }
 .parcel-history__states label:hover, .parcel-history__states label:has(:checked) {
-  background: #fff7f1; color: var(--ink); border-color: var(--coral);
+  background: var(--orange-soft);
 }
 .parcel-history__states input[type=checkbox] {
   width: .95rem; height: .95rem; margin: 0; accent-color: var(--coral); cursor: pointer;
 }
 .parcel-history__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .6rem; width: 100%; }
+@media (max-width: 520px) {
+  .parcel-history__state-filter { width: 100%; }
+  .parcel-history__states { max-width: 100%; }
+}
 .parcel-history__row { border-top: 1px solid #e4ebf1; color: var(--ink); font-size: .8rem; }
 .parcel-history__row > summary, .parcel-history__row > div {
   display: grid; gap: .9rem; grid-template-columns: 1fr 1.6fr 1.6fr 1fr; padding: 1rem 2rem 1rem .75rem;
