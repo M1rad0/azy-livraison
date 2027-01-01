@@ -59,7 +59,7 @@ public record DailyPackageRecord(
         LocalTime desiredDeliveryTime,
         LocalTime desiredDeliveryEndTime,
         DeliveryTimePreference deliveryTimePreference,
-        LocalTime pickupTime, String pickupContact, String pickupNote, String deliveryComment,
+        LocalTime pickupTime, String pickupContact, String pickupNote, String deliveryComment, String packageContent, String sellerPageName,
         DeliveryPackageOutcome followUpOutcome, UUID followUpCourierId, String followUpCourierName,
         String followUpCourierContact, Instant followUpReturnCompletedAt) {
 
@@ -86,7 +86,7 @@ public record DailyPackageRecord(
                 carriedForwardToPackageId, dispatchPlanId, distributorCourierId, distributorCourierName,
                 actualCourierId, actualCourierName, actualCourierContact, actualCourierVehicleType,
                 estimatedDeliveryAt, priorityAt, version, desiredDeliveryTime, desiredDeliveryEndTime,
-                deliveryTimePreference, null, null, null, null, null, null, null, null, null);
+                deliveryTimePreference, null, null, null, null, null, null, null, null, null, null, null);
     }
 
     public boolean finalState() {

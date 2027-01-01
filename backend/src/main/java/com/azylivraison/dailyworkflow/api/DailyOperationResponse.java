@@ -175,14 +175,15 @@ public record DailyOperationResponse(
             LocalTime desiredDeliveryEndTime,
             DeliveryTimePreference deliveryTimePreference,
             boolean desiredDeliveryEndsNextDay,
-            LocalTime pickupTime, String pickupContact, String pickupNote, String deliveryComment,
+            LocalTime pickupTime, String pickupContact, String pickupNote, String deliveryComment, String packageContent,
             DeliveryPackageOutcome followUpOutcome, UUID followUpCourierId, String followUpCourierName,
             String followUpCourierContact, Instant followUpReturnCompletedAt) {
 
         static DailyPackageResponse from(DailyPackageRecord deliveryPackage) {
             return new DailyPackageResponse(
                     deliveryPackage.packageId(), deliveryPackage.deliveryRequestId(),
-                    deliveryPackage.ownerAccountId(), deliveryPackage.ownerDisplayName(),
+                    deliveryPackage.ownerAccountId(), deliveryPackage.sellerPageName() == null ? deliveryPackage.ownerDisplayName()
+                            : deliveryPackage.sellerPageName() + " · " + deliveryPackage.ownerDisplayName(),
                     deliveryPackage.ownerPhone(), deliveryPackage.requestKind(), deliveryPackage.requestedDate(),
                     LocationResponse.from(deliveryPackage.pickup()), deliveryPackage.sequenceNumber(),
                     deliveryPackage.recipientName(), deliveryPackage.faritra(),
@@ -214,7 +215,7 @@ public record DailyOperationResponse(
                     deliveryPackage.desiredDeliveryTime() != null && deliveryPackage.desiredDeliveryEndTime() != null
                             && !deliveryPackage.desiredDeliveryEndTime().isAfter(deliveryPackage.desiredDeliveryTime()),
                     deliveryPackage.pickupTime(), deliveryPackage.pickupContact(), deliveryPackage.pickupNote(),
-                    deliveryPackage.deliveryComment(), deliveryPackage.followUpOutcome(),
+                    deliveryPackage.deliveryComment(), deliveryPackage.packageContent(), deliveryPackage.followUpOutcome(),
                     deliveryPackage.followUpCourierId(), deliveryPackage.followUpCourierName(),
                     deliveryPackage.followUpCourierContact(), deliveryPackage.followUpReturnCompletedAt());
         }

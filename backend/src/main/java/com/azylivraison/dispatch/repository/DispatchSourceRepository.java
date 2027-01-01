@@ -23,12 +23,13 @@ public class DispatchSourceRepository {
             SELECT p.id AS package_id,
                    p.delivery_request_id,
                    dr.owner_account_id,
-                   a.display_name AS service_client_name,
+                   CASE WHEN NULLIF(page.facebook_name, '') IS NULL THEN a.display_name
+                        ELSE CONCAT(page.facebook_name, ' · ', a.display_name) END AS service_client_name,
                    dr.requested_date,
                    dr.pickup_label, dr.pickup_query,
                    dr.pickup_latitude, dr.pickup_longitude,
                    dr.pickup_time, COALESCE(NULLIF(dr.pickup_contact, ''), a.phone) AS pickup_contact,
-                   dr.pickup_note, p.delivery_comment,
+                   dr.pickup_note, p.delivery_comment, p.package_content,
                    p.recipient_name, p.faritra,
                    p.destination_label, p.destination_query,
                    p.destination_latitude, p.destination_longitude,
@@ -46,6 +47,7 @@ public class DispatchSourceRepository {
             FROM delivery_package p
             JOIN delivery_request dr ON dr.id = p.delivery_request_id
             JOIN app_account a ON a.id = dr.owner_account_id
+            LEFT JOIN client_profile page ON page.account_id = a.id
             LEFT JOIN dispatch_package_reservation reservation
                    ON reservation.delivery_package_id = p.id
             WHERE p.status = 'PENDING'
@@ -212,7 +214,7 @@ public class DispatchSourceRepository {
                 nullableLong(resultSet, "final_delivery_fee_ariary"),
                 resultSet.getObject("held_by_courier_id", UUID.class),
                 resultSet.getObject("pickup_time", java.time.LocalTime.class), resultSet.getString("pickup_contact"),
-                resultSet.getString("pickup_note"), resultSet.getString("delivery_comment"),
+                resultSet.getString("pickup_note"), resultSet.getString("delivery_comment"), resultSet.getString("package_content"),
                 resultSet.getString("final_outcome") == null ? null
                         : com.azylivraison.delivery.domain.DeliveryPackageOutcome.valueOf(resultSet.getString("final_outcome")));
     }

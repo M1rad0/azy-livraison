@@ -11,7 +11,7 @@ public record UpdateDeliveryPackageRequest(
         @NotBlank @Size(max = 200) String recipientName,
         @NotNull Boolean faritra,
         @NotNull @Valid ConfirmedLocationRequest destination,
-        @NotBlank @Size(max = 100) String contact,
+        @NotBlank @Size(max = 1000) @ParcelContacts String contact,
         @NotNull @PositiveOrZero Long amountToCollectAriary,
         @NotNull Boolean mobileMoneyPaid,
         LocalTime desiredDeliveryTime,
@@ -23,7 +23,8 @@ public record UpdateDeliveryPackageRequest(
         @PositiveOrZero Long manualDeliveryFeeAriary,
         @Size(max = 1000) String manualDeliveryFeeReason,
         @Size(max = 2000) String deliveryComment,
-        Boolean clearManualDeliveryFee) {
+        Boolean clearManualDeliveryFee,
+        @Size(max = 1000) String packageContent) {
 
     public UpdateDeliveryPackageRequest(Long expectedVersion, String recipientName, Boolean faritra,
             ConfirmedLocationRequest destination, String contact, Long amountToCollectAriary,
@@ -32,7 +33,7 @@ public record UpdateDeliveryPackageRequest(
             ConfirmedLocationRequest pickup, Boolean collectDeliveryFeeFromSeller) {
         this(expectedVersion, recipientName, faritra, destination, contact, amountToCollectAriary,
                 mobileMoneyPaid, desiredDeliveryTime, weightKg, desiredDeliveryEndTime,
-                deliveryTimePreference, pickup, collectDeliveryFeeFromSeller, null, null, null, null);
+                deliveryTimePreference, pickup, collectDeliveryFeeFromSeller, null, null, null, null, null);
     }
 
     public UpdateDeliveryPackageRequest(Long expectedVersion, String recipientName, Boolean faritra,
@@ -49,6 +50,6 @@ public record UpdateDeliveryPackageRequest(
         return new CreateDeliveryPackageRequest(recipientName, faritra, destination, contact,
                 amountToCollectAriary, mobileMoneyPaid, desiredDeliveryTime, weightKg,
                 desiredDeliveryEndTime, deliveryTimePreference, collectDeliveryFeeFromSeller,
-                manualDeliveryFeeAriary, manualDeliveryFeeReason, deliveryComment, clearManualDeliveryFee);
+                manualDeliveryFeeAriary, manualDeliveryFeeReason, deliveryComment, clearManualDeliveryFee, packageContent);
     }
 }

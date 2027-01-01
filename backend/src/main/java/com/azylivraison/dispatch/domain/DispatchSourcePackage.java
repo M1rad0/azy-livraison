@@ -33,7 +33,7 @@ public record DispatchSourcePackage(
         Boolean collectDeliveryFeeFromSeller,
         @JsonInclude(JsonInclude.Include.ALWAYS) Long finalDeliveryFeeAriary,
         @JsonInclude(JsonInclude.Include.ALWAYS) UUID heldByCourierId,
-        LocalTime pickupTime, String pickupContact, String pickupNote, String deliveryComment,
+        LocalTime pickupTime, String pickupContact, String pickupNote, String deliveryComment, String packageContent,
         DeliveryPackageOutcome finalOutcome) {
 
     public DispatchSourcePackage(UUID packageId, UUID deliveryRequestId, UUID ownerAccountId,
@@ -47,7 +47,7 @@ public record DispatchSourcePackage(
                 faritra, destination, contact, amountToCollectAriary, mobileMoneyPaid, pricingSnapshot,
                 effectiveWeightKg, desiredDeliveryTime, desiredDeliveryEndTime, deliveryTimePreference,
                 collectDeliveryFeeFromSeller, finalDeliveryFeeAriary, heldByCourierId,
-                pickupTime, pickupContact, pickupNote, deliveryComment, null);
+                pickupTime, pickupContact, pickupNote, deliveryComment, null, null);
     }
 
     public DispatchSourcePackage(UUID packageId, UUID deliveryRequestId, UUID ownerAccountId,

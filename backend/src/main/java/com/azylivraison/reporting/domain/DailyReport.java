@@ -154,6 +154,13 @@ public record DailyReport(
                     postponedToDate, replacementPickupLabel, null, null);
         }
 
+        public String formattedContacts() {
+            if (recipientContact == null) return null;
+            return java.util.Arrays.stream(recipientContact.split("\\|"))
+                    .map(number -> number.replaceFirst("^(0[0-9]{2})([0-9]{2})([0-9]{3})([0-9]{2})$", "$1 $2 $3 $4"))
+                    .collect(java.util.stream.Collectors.joining(" / "));
+        }
+
         public String comment() {
             if (deliveryComment == null || deliveryComment.isBlank()) return outcomeNote;
             if (outcomeNote == null || outcomeNote.isBlank()) return deliveryComment;

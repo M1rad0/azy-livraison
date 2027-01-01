@@ -33,9 +33,11 @@ import org.springframework.stereotype.Repository;
 public class DeliveryRequestRepository {
 
     private static final String REQUEST_SELECT = """
-            SELECT dr.*, aa.display_name AS owner_display_name, aa.phone AS owner_phone
+            SELECT dr.*, CASE WHEN NULLIF(page.facebook_name, '') IS NULL THEN aa.display_name
+                   ELSE CONCAT(page.facebook_name, ' · ', aa.display_name) END AS owner_display_name, aa.phone AS owner_phone
             FROM delivery_request dr
             JOIN app_account aa ON aa.id = dr.owner_account_id
+            LEFT JOIN client_profile page ON page.account_id = aa.id
             """;
 
     private final JdbcTemplate jdbcTemplate;
@@ -161,7 +163,7 @@ public class DeliveryRequestRepository {
                 edited.deliveryFeeVersion(), timestamp(now), source.id(), source.version());
         if (changed != 1) throw new com.azylivraison.delivery.service.DeliveryPackageConflictException(
                 "Le colis a été modifié entre-temps. Actualisez la liste avant de continuer.");
-        updateDeliveryComment(edited.id(), edited.deliveryComment());
+        updatePackageNotes(edited);
         jdbcTemplate.update("UPDATE delivery_request SET version = version + 1, updated_at = ? WHERE id = ?",
                 timestamp(now), source.deliveryRequestId());
         insertEvent(source.deliveryRequestId(), source.id(), eventType,
@@ -465,11 +467,13 @@ public class DeliveryRequestRepository {
             String pattern = containsPattern(clientQuery);
             sql.append("""
                      AND (
-                         LOWER(aa.display_name) LIKE ? ESCAPE '\\'
+                         LOWER(COALESCE(page.facebook_name, '')) LIKE ? ESCAPE '\\'
+                         OR LOWER(aa.display_name) LIKE ? ESCAPE '\\'
                          OR LOWER(aa.username) LIKE ? ESCAPE '\\'
                          OR LOWER(COALESCE(aa.phone, '')) LIKE ? ESCAPE '\\'
                      )
                     """);
+            arguments.add(pattern);
             arguments.add(pattern);
             arguments.add(pattern);
             arguments.add(pattern);
@@ -602,8 +606,7 @@ public class DeliveryRequestRepository {
                 timestamp(deliveryPackage.priorityAt()), deliveryPackage.version(),
                 Timestamp.from(deliveryPackage.createdAt()), Timestamp.from(deliveryPackage.updatedAt()),
                 deliveryPackage.collectDeliveryFeeFromSeller());
-        jdbcTemplate.update("UPDATE delivery_package SET delivery_comment = ? WHERE id = ?",
-                clean(deliveryPackage.deliveryComment()), deliveryPackage.id());
+        updatePackageNotes(deliveryPackage);
     }
 
     private void insertEvent(
@@ -763,7 +766,7 @@ public class DeliveryRequestRepository {
                 DeliveryTimePreference.valueOf(resultSet.getString("delivery_time_preference")),
                 resultSet.getBoolean("can_edit"),
                 resultSet.getBoolean("collect_delivery_fee_from_seller"),
-                resultSet.getString("delivery_comment"));
+                resultSet.getString("delivery_comment"), resultSet.getString("package_content"));
     }
 
     private Long nullableLong(ResultSet resultSet, String column) throws SQLException {
@@ -791,8 +794,9 @@ public class DeliveryRequestRepository {
 
     private String clean(String value) { return value == null || value.isBlank() ? null : value.strip(); }
 
-    public void updateDeliveryComment(UUID packageId, String comment) {
-        jdbcTemplate.update("UPDATE delivery_package SET delivery_comment = ? WHERE id = ?", clean(comment), packageId);
+    private void updatePackageNotes(StoredDeliveryPackage parcel) {
+        jdbcTemplate.update("UPDATE delivery_package SET delivery_comment = ?, package_content = ? WHERE id = ?",
+                clean(parcel.deliveryComment()), clean(parcel.packageContent()), parcel.id());
     }
 
     public void updatePickupDetails(UUID requestId, long expectedVersion, java.time.LocalTime time,

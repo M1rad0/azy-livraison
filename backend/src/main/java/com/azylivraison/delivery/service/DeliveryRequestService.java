@@ -390,7 +390,8 @@ public class DeliveryRequestService {
                 window.end(), window.preference(), true,
                 input.collectDeliveryFeeFromSeller() == null ? source.collectDeliveryFeeFromSeller()
                         : input.collectDeliveryFeeFromSeller(), input.deliveryComment() == null
-                            ? source.deliveryComment() : normalizeNullable(input.deliveryComment()));
+                            ? source.deliveryComment() : normalizeNullable(input.deliveryComment()),
+                input.packageContent() == null ? source.packageContent() : normalizeNullable(input.packageContent()));
         repository.updatePackage(source, edited, actorId, now);
         if (manualFee || clearManualFee) repository.recordManualDeliveryFeeChange(source, edited, actorId, now);
         if (input.pickup() != null) {
@@ -466,7 +467,8 @@ public class DeliveryRequestService {
                 source.priorityAt(), source.version(), source.createdAt(), now, window.end(), window.preference(), false,
                 input.collectDeliveryFeeFromSeller() == null ? source.collectDeliveryFeeFromSeller()
                         : input.collectDeliveryFeeFromSeller(), input.deliveryComment() == null
-                            ? source.deliveryComment() : normalizeNullable(input.deliveryComment()));
+                            ? source.deliveryComment() : normalizeNullable(input.deliveryComment()),
+                input.packageContent() == null ? source.packageContent() : normalizeNullable(input.packageContent()));
         // Descriptive corrections never recreate collections, outcomes, tariffs or routing assignments.
         repository.updatePackage(source, edited, actorId, now, "PACKAGE_DETAILS_CORRECTED_IN_REPORT");
         return repository.findById(request.id()).map(DeliveryRequestResponse::from)
@@ -502,7 +504,7 @@ public class DeliveryRequestService {
                 source.effectiveWeightKg(), source.weightSource(), DeliveryPackageStatus.PENDING, null,
                 null, null, null, null, null, null, null, source.id(), null, source.priorityAt(), 0, now, now,
                 source.desiredDeliveryEndTime(), source.deliveryTimePreference(), true,
-                source.collectDeliveryFeeFromSeller(), source.deliveryComment());
+                source.collectDeliveryFeeFromSeller(), source.deliveryComment(), source.packageContent());
         StoredDeliveryRequest rescheduled = new StoredDeliveryRequest(
                 newRequestId, request.ownerAccountId(), null, null, DeliveryRequestKind.NORMAL, null, actorId, target,
                 input.pickup() == null ? request.pickup() : location(input.pickup()),
@@ -587,7 +589,8 @@ public class DeliveryRequestService {
                 now,
                 now,
                 window.end(), window.preference(), true,
-                Boolean.TRUE.equals(input.collectDeliveryFeeFromSeller()), normalizeNullable(input.deliveryComment()));
+                Boolean.TRUE.equals(input.collectDeliveryFeeFromSeller()), normalizeNullable(input.deliveryComment()),
+                normalizeNullable(input.packageContent()));
     }
 
     private void validateManualFee(CreateDeliveryPackageRequest input, boolean administrator) {

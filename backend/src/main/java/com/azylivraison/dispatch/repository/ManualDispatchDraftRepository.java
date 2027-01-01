@@ -98,7 +98,7 @@ public class ManualDispatchDraftRepository {
                                 p.heldByCourierId(), metadata == null ? p.pickupTime() : metadata.time(),
                                 metadata == null ? p.pickupContact() : metadata.contact(),
                                 metadata == null ? p.pickupNote() : metadata.note(),
-                                metadata == null ? p.deliveryComment() : metadata.comment(), p.finalOutcome());
+                                metadata == null ? p.deliveryComment() : metadata.comment(), p.packageContent(), p.finalOutcome());
                 }).toList();
                 return new ManualDispatchDraft(draft.id(), draft.serviceDate(), draft.version(), draft.status(), draft.step(),
                         draft.hub(), draft.couriers(), packages, draft.pickups(), draft.collections(), draft.deliveries(), draft.finalPlanId(),

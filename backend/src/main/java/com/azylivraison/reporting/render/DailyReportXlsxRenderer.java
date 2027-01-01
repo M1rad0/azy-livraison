@@ -121,7 +121,7 @@ public final class DailyReportXlsxRenderer {
                         : Math.max(1, (item.comment().strip().length() + 54) / 55);
                 row.setHeightInPoints(Math.min(390, Math.max(item.requestedDeliveryWindow() == null ? 30 : 45, estimatedCommentLines * 15)));
                 text(row, 0, item.recipientName(), styles.body);
-                text(row, 1, item.recipientContact(), styles.body);
+                text(row, 1, item.formattedContacts(), styles.body);
                 text(row, 2, item.destinationWithWindow(), styles.body);
                 text(row, 3, clientOutcomeLabel(item), styles.body);
                 text(row, 4, item.comment(), styles.body);
@@ -286,7 +286,7 @@ public final class DailyReportXlsxRenderer {
             number(row, column++, item.sequenceNumber(), styles.integer);
             text(row, column++, item.clientDisplayName(), styles.body);
             text(row, column++, item.recipientName(), styles.body);
-            text(row, column++, item.recipientContact(), styles.body);
+            text(row, column++, item.formattedContacts(), styles.body);
             text(row, column++, item.pickupLabel(), styles.body);
             text(row, column++, item.destinationLabel(), styles.body);
             text(row, column++, item.pricingZoneName(), styles.body);

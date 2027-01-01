@@ -31,7 +31,8 @@ public class PendingReturnBriefingController {
         var parameters = new java.util.ArrayList<Object>(active);
         parameters.add(java.sql.Date.valueOf(draft.serviceDate()));
         return jdbc.query("""
-                SELECT p.id, dr.owner_account_id, seller.display_name AS seller_name,
+                SELECT p.id, dr.owner_account_id, CASE WHEN NULLIF(page.facebook_name, '') IS NULL THEN seller.display_name
+                        ELSE CONCAT(page.facebook_name, ' · ', seller.display_name) END AS seller_name,
                     COALESCE(NULLIF(dr.pickup_contact, ''), seller.phone) AS seller_contact,
                     dr.pickup_label, dr.pickup_query, dr.pickup_latitude, dr.pickup_longitude,
                     dr.pickup_time, dr.pickup_note, p.recipient_name, p.contact, p.delivery_comment,
@@ -52,6 +53,7 @@ public class PendingReturnBriefingController {
                 ) p
                 JOIN delivery_request dr ON dr.id = p.delivery_request_id
                 JOIN app_account seller ON seller.id = dr.owner_account_id
+                LEFT JOIN client_profile page ON page.account_id = seller.id
                 LEFT JOIN dispatch_plan plan ON plan.id = p.dispatch_plan_id
                 LEFT JOIN courier_profile courier ON courier.id = p.holder_id
                 WHERE p.holder_id IN (%s)
