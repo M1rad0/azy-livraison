@@ -1016,6 +1016,7 @@ class DailyWorkflowApiIntegrationTest {
     void customizesOnlyTheSuccessorAndKeepsItsHolderTariffAndOriginalAudit() throws Exception {
         UUID source = packageId(createRequest(CLIENT_ID, SERVICE_DATE, 1), 0);
         installPlan(SERVICE_DATE, List.of(source));
+        jdbcTemplate.update("UPDATE delivery_package SET package_content = ? WHERE id = ?", "Deux robes", source);
         // A real handler differs from the final courier selected after dispatch exchanges.
         updateOutcome(source, "DELIVERED", 30000L, 1);
         updateOutcome(source, "POSTPONED", null, 2);
@@ -1045,7 +1046,7 @@ class DailyWorkflowApiIntegrationTest {
         UUID successor = UUID.fromString(objectMapper.readTree(result.getResponse().getContentAsString())
                 .path("packageId").asText());
         var copy = jdbcTemplate.queryForMap("SELECT * FROM delivery_package WHERE id = ?", successor);
-        assertThat(copy).containsEntry("recipient_name", "Destinataire corrigé")
+        assertThat(copy).containsEntry("package_content", "Deux robes").containsEntry("recipient_name", "Destinataire corrigé")
                 .containsEntry("destination_label", "Portail bleu").containsEntry("contact", "0381415216")
                 .containsEntry("amount_to_collect_ariary", 45000L).containsEntry("held_by_courier_id", ACTUAL_COURIER_ID)
                 .containsEntry("delivery_time_preference", "CUSTOM").containsEntry("collect_delivery_fee_from_seller", true);

@@ -1,6 +1,6 @@
 import type { ClientLocation, CreateDeliveryPackageInput } from '../api/client'
 import type { Location } from '../api/csvImports'
-import { normalizePhoneNumber } from '../phone'
+import { normalizeContacts } from '../parcelContacts'
 import { packageManualFeeInput, packageWindowInput, type ClientPackageDraft } from './ClientPackageDialog'
 import type { PickupDetailsDraft } from './PickupDetailsFields'
 
@@ -21,7 +21,7 @@ export function pickupInput(pickup: Location, details: PickupDetailsDraft) {
   return {
     pickup: apiLocation(pickup, 'Point de retrait'),
     pickupTime: details.pickupTime || undefined,
-    pickupContact: details.pickupContact.trim() ? normalizePhoneNumber(details.pickupContact) : undefined,
+    pickupContact: details.pickupContact.trim() ? normalizeContacts(details.pickupContact) : undefined,
     pickupNote: details.pickupNote.trim() || undefined,
   }
 }
@@ -31,10 +31,11 @@ export function packageCreationInput(item: ClientPackageDraft, number: number, a
     recipientName: item.recipientName,
     faritra: item.faritra,
     destination: apiLocation(item.destination, `Livraison ${number}`),
-    contact: normalizePhoneNumber(item.contact),
+    contact: normalizeContacts(item.contact),
     amountToCollectAriary: Number(item.amountToCollectAriary),
     mobileMoneyPaid: item.mobileMoneyPaid,
     collectDeliveryFeeFromSeller: item.collectDeliveryFeeFromSeller ?? false,
+    packageContent: item.packageContent?.trim() || undefined,
     deliveryComment: item.deliveryComment?.trim() || undefined,
     ...(administration ? packageManualFeeInput(item) : {}),
     ...(item.weightKg ? { weightKg: Number(item.weightKg) } : {}),

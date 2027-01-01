@@ -89,7 +89,9 @@ public class DailyWorkflowRepository {
                        dr.pickup_label, dr.pickup_query,
                        dr.pickup_latitude, dr.pickup_longitude,
                        dr.pickup_time, COALESCE(NULLIF(dr.pickup_contact, ''), account.phone) AS pickup_contact,
-                       dr.pickup_note, p.delivery_comment,
+                       dr.pickup_note, p.delivery_comment, p.package_content,
+                       CASE WHEN snapshot.account_id IS NULL THEN seller_page.facebook_name
+                            ELSE snapshot.facebook_name END AS seller_page_name,
                        p.sequence_number, p.recipient_name, p.faritra,
                        p.destination_label, p.destination_query,
                        p.destination_latitude, p.destination_longitude,
@@ -119,6 +121,7 @@ public class DailyWorkflowRepository {
                 FROM delivery_package p
                 JOIN delivery_request dr ON dr.id = p.delivery_request_id
                 JOIN app_account account ON account.id = dr.owner_account_id
+                LEFT JOIN client_profile seller_page ON seller_page.account_id = account.id
                 LEFT JOIN dispatch_plan source_plan ON source_plan.id = p.dispatch_plan_id
                 JOIN delivery_operation_day listing_day
                      ON listing_day.service_date = COALESCE(source_plan.service_date, dr.requested_date)
@@ -227,7 +230,7 @@ public class DailyWorkflowRepository {
 
     // Use the same resolved seller/courier names as the pending list, including closed-day snapshots.
     private static final List<String> HISTORY_SEARCH_FIELDS = List.of(
-            "owner_display_name", "owner_phone", "recipient_name", "contact", "pickup_contact",
+            "owner_display_name", "seller_page_name", "owner_phone", "recipient_name", "contact", "pickup_contact",
             "pickup_label", "pickup_query", "destination_label", "destination_query", "outcome_note",
             "COALESCE(follow_up_courier_name, actual_delivery_courier_name, distributor_courier_name)",
             "CASE WHEN follow_up_courier_id IS NOT NULL THEN follow_up_courier_contact ELSE actual_delivery_courier_contact END");
@@ -305,7 +308,8 @@ public class DailyWorkflowRepository {
                         destination_label = ?, destination_query = ?, destination_latitude = ?, destination_longitude = ?,
                         contact = ?, amount_to_collect_ariary = ?, mobile_money_paid = ?,
                         desired_delivery_time = ?, desired_delivery_end_time = ?, delivery_time_preference = ?,
-                        effective_weight_kg = ?, weight_source = ?, collect_delivery_fee_from_seller = ?, delivery_comment = ?
+                        effective_weight_kg = ?, weight_source = ?, collect_delivery_fee_from_seller = ?, delivery_comment = COALESCE(?, delivery_comment),
+                        package_content = COALESCE(?, package_content)
                     WHERE id = ?
                     """, details.recipientName().trim(), details.faritra(), details.destination().label().trim(),
                     details.destination().query() == null ? null : details.destination().query().trim(),
@@ -313,7 +317,7 @@ public class DailyWorkflowRepository {
                     details.amountToCollectAriary(), details.mobileMoneyPaid(), window.start(), window.end(), window.preference().name(),
                     details.weightKg() == null ? settings.defaultPackageWeightKg() : details.weightKg(),
                     details.weightKg() == null ? PackageWeightSource.DEFAULT_SETTING.name() : PackageWeightSource.PROVIDED.name(),
-                    details.collectDeliveryFeeFromSeller(), details.deliveryComment(), created.packageId());
+                    details.collectDeliveryFeeFromSeller(), details.deliveryComment(), details.packageContent(), created.packageId());
         }
         if (details != null || holder != null) {
             jdbcTemplate.update("""
@@ -335,7 +339,7 @@ public class DailyWorkflowRepository {
         String courierName = item.followUpCourierId() == null ? item.actualCourierName() : item.followUpCourierName();
         String courierContact = item.followUpCourierId() == null ? item.actualCourierContact() : item.followUpCourierContact();
         if (courierName == null) courierName = suggestedName != null ? suggestedName : item.distributorCourierName();
-        return java.util.stream.Stream.of(item.ownerDisplayName(), item.ownerPhone(), item.recipientName(),
+        return java.util.stream.Stream.of(item.ownerDisplayName(), item.sellerPageName(), item.ownerPhone(), item.recipientName(),
                         item.contact(), item.pickupContact(), item.pickup().label(), item.pickup().query(),
                         item.destination().label(), item.destination().query(), item.outcomeNote(),
                         courierName, courierContact)
@@ -767,9 +771,9 @@ public class DailyWorkflowRepository {
                     pickup_note = (SELECT pickup_note FROM delivery_request WHERE id = ?) WHERE id = ?
                 """, source.deliveryRequestId(), source.deliveryRequestId(), source.deliveryRequestId(), requestId);
         jdbcTemplate.update("""
-                UPDATE delivery_package SET delivery_comment = (SELECT delivery_comment FROM delivery_package WHERE id = ?)
-                WHERE id = ?
-                """, source.packageId(), packageId);
+                UPDATE delivery_package SET delivery_comment = (SELECT delivery_comment FROM delivery_package WHERE id = ?),
+                    package_content = (SELECT package_content FROM delivery_package WHERE id = ?) WHERE id = ?
+                """, source.packageId(), source.packageId(), packageId);
         jdbcTemplate.update("""
                 INSERT INTO delivery_event (
                     id, delivery_request_id, delivery_package_id, event_type,
@@ -909,7 +913,7 @@ public class DailyWorkflowRepository {
                 resultSet.getObject("desired_delivery_end_time", LocalTime.class),
                 DeliveryTimePreference.valueOf(resultSet.getString("delivery_time_preference")),
                 resultSet.getObject("pickup_time", LocalTime.class), resultSet.getString("pickup_contact"),
-                resultSet.getString("pickup_note"), resultSet.getString("delivery_comment"),
+                resultSet.getString("pickup_note"), resultSet.getString("delivery_comment"), resultSet.getString("package_content"), resultSet.getString("seller_page_name"),
                 followUpOutcome(resultSet), resultSet.getObject("follow_up_courier_id", UUID.class),
                 resultSet.getString("follow_up_courier_name"), resultSet.getString("follow_up_courier_contact"),
                 instant(resultSet, "follow_up_return_completed_at"));

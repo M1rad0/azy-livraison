@@ -14,6 +14,6 @@ public record MoveDeliveryPackageRequest(
         @PositiveOrZero Long targetRequestVersion,
         @Valid ConfirmedLocationRequest pickup,
         LocalTime pickupTime,
-        @Size(max = 100) String pickupContact,
+        @Size(max = 1000) @ParcelContacts String pickupContact,
         @Size(max = 2000) String pickupNote) {
 }

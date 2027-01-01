@@ -1,3 +1,4 @@
+import { formatContacts } from '../../parcelContacts'
 import type { ManualDispatchDraft, ManualDraftCourier, ManualPackage, ManualPickup } from '../../api/manualDispatch'
 import { formatOneHourWindow } from '../../deliveryWindows'
 import { assignmentIds, manualTransfers } from './manualDispatchLayout'
@@ -241,7 +242,7 @@ const BRIEFING_LABELS = {
 
 function packageDescription(item: ManualPackage, language: BriefingLanguage) {
   const labels = BRIEFING_LABELS[language]
-  const contact = text(item.contact)
+  const contact = formatContacts(text(item.contact))
   return `${text(item.destination?.label) || labels.locationUnknown} — ${contact ? `${labels.contact} ${contact}` : labels.contactMissing}`
 }
 
@@ -293,7 +294,7 @@ export function generateCourierBriefing(
       const available = Boolean(override) || (sellerContacts && Object.hasOwn(sellerContacts, item.ownerAccountId))
       const contact = override || (available ? text(sellerContacts?.[item.ownerAccountId]) : '')
       const contactLabel = available
-        ? contact ? `${labels.sellerContact} ${contact}` : labels.sellerContactMissing
+        ? contact ? `${labels.sellerContact} ${formatContacts(contact)}` : labels.sellerContactMissing
         : labels.sellerContactUnavailable
       return `${text(item.serviceClientName) || labels.sellerUnknown} — ${contactLabel}`
     }))]
@@ -306,6 +307,9 @@ export function generateCourierBriefing(
       if (note) notes.add(`${prefix}Note : ${note}`)
     }
     for (const note of notes) lines.push(`   ${note}`)
+    for (const item of packages) {
+      if (item.packageContent?.trim()) lines.push(`   - ${text(item.destination?.label)} : ${text(item.packageContent)}`)
+    }
     // Instruction only: neither the expected collection nor the financial report is recalculated here.
     for (const seller of sellers.values()) {
       const sellerFeePackages = packages.filter((item) => item.ownerAccountId === seller.ownerAccountId && item.collectDeliveryFeeFromSeller)
@@ -359,7 +363,7 @@ export function generateCourierBriefing(
   if (returns.length) {
     lines.push('', language === 'fr' ? 'Colis à retourner :' : 'Entana haverina :')
     for (const item of returns) lines.push(language === 'fr'
-      ? `- Ramener le colis : ${text(item.destination.label) || labels.locationUnknown} — retourner au point de récupération ${text(item.pickup.label) || labels.locationUnknown} — client : ${text(item.sellerName) || labels.sellerUnknown}${text(item.sellerContact) ? ` — contact : ${text(item.sellerContact)}` : ''}`
+      ? `- Ramener le colis : ${text(item.destination.label) || labels.locationUnknown} — retourner au point de récupération ${text(item.pickup.label) || labels.locationUnknown} — client : ${text(item.sellerName) || labels.sellerUnknown}${text(item.sellerContact) ? ` — contact : ${formatContacts(text(item.sellerContact))}` : ''}`
       : `- Ento ny entana : ${text(item.destination.label) || labels.locationUnknown} — averina any amin'ny fakana entana ${text(item.pickup.label) || labels.locationUnknown} — mpanjifa : ${text(item.sellerName) || labels.sellerUnknown}${text(item.sellerContact) ? ` — laharana : ${text(item.sellerContact)}` : ''}`)
   }
   const cashInstructions = courierTransfers.filter((transfer) => transfer.status === 'PENDING'

@@ -1,3 +1,4 @@
+import { ContactLinks } from '../ParcelContacts'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { CalendarClock, CalendarDays, CheckCircle2, MapPin, PackageX, Pencil, RefreshCw, Search, X } from 'lucide-react'
 import { carryForwardDeliveryPackage, getAdminDeliveryRequest, listCouriers, listPostponedPackages, type CarryForwardOptions, type Courier, type DeliveryPackage, type PostponedPackage } from '../../api/admin'
@@ -75,6 +76,7 @@ function CompleteRescheduleDialog({ item, details, accessToken, onConfirm, onClo
   const initialValue: ClientPackageDraft = {
     localId: details.id, recipientName: details.recipientName, faritra: details.faritra,
     destination: { ...details.destination, destinationQuery: details.destination.query ?? details.destination.destinationQuery },
+    packageContent: details.packageContent ?? '', deliveryComment: details.deliveryComment ?? '',
     contact: details.contact, amountToCollectAriary: String(details.amountToCollectAriary), mobileMoneyPaid: details.mobileMoneyPaid,
     collectDeliveryFeeFromSeller: details.collectDeliveryFeeFromSeller ?? false,
     weightKg: details.weightSource === 'PROVIDED' ? String(details.effectiveWeightKg) : '',
@@ -98,6 +100,7 @@ function CompleteRescheduleDialog({ item, details, accessToken, onConfirm, onClo
         packageDetails: {
           recipientName: value.recipientName, faritra: value.faritra,
           destination: { label: value.destination.label!, query: value.destination.destinationQuery, latitude: value.destination.latitude!, longitude: value.destination.longitude! },
+          packageContent: value.packageContent?.trim(), deliveryComment: value.deliveryComment?.trim(),
           contact: value.contact, amountToCollectAriary: Number(value.amountToCollectAriary), mobileMoneyPaid: value.mobileMoneyPaid,
           collectDeliveryFeeFromSeller: value.collectDeliveryFeeFromSeller ?? false,
           ...(value.weightKg ? { weightKg: Number(value.weightKg) } : {}), ...packageWindowInput(value),
@@ -245,7 +248,7 @@ export function AdminPostponedPackagesPanel({ accessToken, onChanged, couriers =
         <div className="admin-day-package-list" aria-busy={loading}>
           {loading && items.length === 0 ? <div className="admin-empty"><RefreshCw className="admin-spin" aria-hidden="true" /><strong>Chargement des colis reportés…</strong></div> : items.length === 0 ? <div className="admin-empty"><CalendarClock aria-hidden="true" /><strong>{appliedQuery ? 'Aucun colis pour cette recherche' : 'Aucun colis à reprogrammer'}</strong><span>Les colis reportés apparaîtront ici après clôture.</span></div> : items.map((item) => (
             <article className="admin-day-package admin-postponed-package" key={item.package.packageId}>
-              <div className="admin-day-package__identity"><span>{item.package.sequenceNumber}</span><div><small>{item.package.ownerDisplayName}{item.package.requestKind === 'EXPRESS' ? ' · Express' : ''}</small><strong>{item.package.recipientName}</strong><em>{item.package.contact}</em></div></div>
+              <div className="admin-day-package__identity"><span>{item.package.sequenceNumber}</span><div><small>{item.package.ownerDisplayName}{item.package.requestKind === 'EXPRESS' ? ' · Express' : ''}</small><strong>{item.package.recipientName}</strong><em><ContactLinks value={item.package.contact} /></em></div></div>
               <div>
                 <small><CalendarDays aria-hidden="true" />Journée d’origine</small>
                 <strong>{formatDate(item.serviceDate)}</strong>

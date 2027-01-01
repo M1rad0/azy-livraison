@@ -56,6 +56,7 @@ export interface DeliveryPackage {
   amountToCollectAriary: number
   mobileMoneyPaid: boolean
   collectDeliveryFeeFromSeller?: boolean
+  packageContent?: string | null
   deliveryComment?: string | null
   desiredDeliveryTime?: string | null
   desiredDeliveryEndTime?: string | null
@@ -506,6 +507,7 @@ export interface DailyOperationPackage {
   amountToCollectAriary: number
   mobileMoneyPaid: boolean
   collectDeliveryFeeFromSeller?: boolean
+  packageContent?: string | null
   deliveryComment?: string | null
   desiredDeliveryTime?: string | null
   desiredDeliveryEndTime?: string | null
@@ -1025,6 +1027,7 @@ export function createAdminDeliveryRequest(
       amountToCollectAriary: number
       mobileMoneyPaid: boolean
       collectDeliveryFeeFromSeller?: boolean
+      packageContent?: string
       deliveryComment?: string
       manualDeliveryFeeAriary?: number
       manualDeliveryFeeReason?: string
@@ -1406,7 +1409,7 @@ export function listPendingReturns(accessToken: string, query = '', signal?: Abo
 export interface HistoricalParcel {
   id: string; serviceDate: string; createdAt: string; kind: DeliveryRequestKind; seller: string
   pickup: string; pickupAddress?: string; pickupTime?: string; pickupContact?: string; pickupNote?: string
-  recipient: string; contact: string; destination: string; destinationAddress?: string; comment?: string
+  recipient: string; contact: string; destination: string; destinationAddress?: string; comment?: string; packageContent?: string
   courier?: string; status: string; amount: number
 }
 

@@ -1,4 +1,4 @@
-import { PhoneInput } from './PhoneInput'
+import { ContactFields } from './ParcelContacts'
 
 export interface PickupDetailsDraft {
   pickupTime: string
@@ -17,10 +17,11 @@ export function PickupDetailsFields({ value, onChange, defaultContact }: {
       <input type="time" aria-label="Heure de récupération · facultatif" value={value.pickupTime} onChange={(event) => onChange({ ...value, pickupTime: event.target.value })} />
       <small>Information transmise au livreur, sans bloquer le dispatch.</small>
     </label>
-    <label className="client-field"><span>Numéro à appeler au retrait · facultatif</span>
-      <PhoneInput aria-label="Numéro à appeler au retrait · facultatif" placeholder={defaultContact || undefined} value={value.pickupContact} onChange={(event) => onChange({ ...value, pickupContact: event.target.value })} />
+    <div className="client-field">
+      <ContactFields label="Numéro à appeler au retrait · facultatif" placeholder={defaultContact || undefined}
+        value={value.pickupContact} onChange={pickupContact => onChange({ ...value, pickupContact })} />
       <small>Laissez vide pour utiliser le numéro du vendeur{defaultContact ? ` : ${defaultContact}` : ''}.</small>
-    </label>
+    </div>
     <label className="client-field"><span>Note de récupération · facultatif</span>
       <textarea rows={3} maxLength={1000} value={value.pickupNote} placeholder="Ex. Sonner à la porte de la boutique"
         onChange={(event) => onChange({ ...value, pickupNote: event.target.value })} />

@@ -316,8 +316,8 @@ export function AdminClientsPanel({ accessToken, onExpressCreated }: {
         <div className="admin-client-grid">
           {visible.map((client) => (
             <article key={client.accountId} className={!client.enabled ? 'is-disabled' : undefined}>
-              <span className="admin-client-avatar" aria-hidden="true">{client.displayName.slice(0, 2).toUpperCase()}</span>
-              <div className="admin-client-card__identity"><strong>{client.displayName}</strong><small>{client.username} · {client.phone}</small><SellerFacebook seller={client} showLinkOnly /></div>
+              <span className="admin-client-avatar" aria-hidden="true">{(client.facebookName || client.displayName).slice(0, 2).toUpperCase()}</span>
+              <div className="admin-client-card__identity"><strong>{client.facebookName ? <SellerFacebook seller={client} /> : client.displayName}</strong><small>{client.facebookName && `${client.displayName} · `}{client.username} · {client.phone}</small>{!client.facebookName && <SellerFacebook seller={client} showLinkOnly />}</div>
               <div className="admin-client-card__badges"><span>{client.enabled ? 'Actif' : 'Désactivé'}</span>{client.expressDeliveryEnabled && <span className="is-express">Express autorisé</span>}</div>
               <div className="admin-client-card__actions">
                 <button type="button" className="admin-button admin-button--ghost" onClick={() => openEdit(client)}><Pencil aria-hidden="true" />Gérer</button>

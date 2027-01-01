@@ -16,7 +16,7 @@ public record CreateDeliveryPackageRequest(
         @NotBlank @Size(max = 200) String recipientName,
         @NotNull Boolean faritra,
         @NotNull @Valid ConfirmedLocationRequest destination,
-        @NotBlank @Size(max = 100) String contact,
+        @NotBlank @Size(max = 1000) @ParcelContacts String contact,
         @NotNull @PositiveOrZero Long amountToCollectAriary,
         @NotNull Boolean mobileMoneyPaid,
         LocalTime desiredDeliveryTime,
@@ -27,7 +27,8 @@ public record CreateDeliveryPackageRequest(
         @PositiveOrZero Long manualDeliveryFeeAriary,
         @Size(max = 1000) String manualDeliveryFeeReason,
         @Size(max = 2000) String deliveryComment,
-        Boolean clearManualDeliveryFee) {
+        Boolean clearManualDeliveryFee,
+        @Size(max = 1000) String packageContent) {
 
     public CreateDeliveryPackageRequest {
         collectDeliveryFeeFromSeller = Boolean.TRUE.equals(collectDeliveryFeeFromSeller);
@@ -40,7 +41,7 @@ public record CreateDeliveryPackageRequest(
             Boolean collectDeliveryFeeFromSeller) {
         this(recipientName, faritra, destination, contact, amountToCollectAriary, mobileMoneyPaid,
                 desiredDeliveryTime, weightKg, desiredDeliveryEndTime, deliveryTimePreference,
-                collectDeliveryFeeFromSeller, null, null, null, null);
+                collectDeliveryFeeFromSeller, null, null, null, null, null);
     }
 
     public CreateDeliveryPackageRequest(String recipientName, Boolean faritra,

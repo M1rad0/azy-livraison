@@ -8,7 +8,7 @@ export interface EditablePackageContext {
   item: Pick<DeliveryPackageRecord, 'id' | 'sequenceNumber' | 'recipientName' | 'faritra' | 'contact' | 'amountToCollectAriary' | 'mobileMoneyPaid' | 'effectiveWeightKg' | 'weightSource' | 'desiredDeliveryTime' | 'desiredDeliveryEndTime' | 'deliveryTimePreference' | 'version'
     | 'pricingZoneId' | 'pricingZoneName' | 'deliveryFeeAriary' | 'calculatedDeliveryFeeAriary' | 'finalDeliveryFeeAriary'
     | 'distanceFromCenterMeters' | 'pricingDistanceMode' | 'pricingZoneMaxDistanceMeters' | 'pricingPolicyVersion' | 'pricingPolicyId'
-    | 'baseDeliveryFeeAriary' | 'weightSurchargeAriary' | 'timeSurchargeAriary' | 'desiredDeliveryEndsNextDay' | 'collectDeliveryFeeFromSeller' | 'deliveryComment' | 'deliveryFeeOverrideReason'> & {
+    | 'baseDeliveryFeeAriary' | 'weightSurchargeAriary' | 'timeSurchargeAriary' | 'desiredDeliveryEndsNextDay' | 'collectDeliveryFeeFromSeller' | 'packageContent' | 'deliveryComment' | 'deliveryFeeOverrideReason'> & {
     destination: { label?: string; query?: string; destinationQuery?: string; latitude: number; longitude: number }
     deliveryFeeOverriddenAt?: string | null
   }
@@ -64,6 +64,7 @@ export function ExistingPackageActions({ context, accessToken, administration = 
     destination: { ...item.destination, destinationQuery: item.destination.query ?? item.destination.destinationQuery },
     contact: item.contact, amountToCollectAriary: String(item.amountToCollectAriary), mobileMoneyPaid: item.mobileMoneyPaid,
     collectDeliveryFeeFromSeller: item.collectDeliveryFeeFromSeller ?? false,
+    packageContent: item.packageContent ?? '',
     deliveryComment: item.deliveryComment ?? '',
     ...(administration && !reportCorrection && hasFeeOverride(item) ? {
       manualDeliveryFeeAriary: String(item.finalDeliveryFeeAriary), manualDeliveryFeeReason: item.deliveryFeeOverrideReason ?? '',
@@ -124,6 +125,7 @@ export function ExistingPackageActions({ context, accessToken, administration = 
         latitude: value.destination.latitude!, longitude: value.destination.longitude! }, contact: value.contact, amountToCollectAriary: Number(value.amountToCollectAriary),
         mobileMoneyPaid: value.mobileMoneyPaid, collectDeliveryFeeFromSeller: value.collectDeliveryFeeFromSeller ?? false,
         // Omission preserves legacy payloads; an explicit empty value clears a previously saved instruction.
+        packageContent: value.packageContent?.trim() || (item.packageContent?.trim() ? '' : undefined),
         deliveryComment: value.deliveryComment?.trim() || (item.deliveryComment?.trim() ? '' : undefined),
         ...(administration && !reportCorrection ? packageManualFeeInput(value) : {}),
         ...(value.weightKg ? { weightKg: Number(value.weightKg) } : {}), ...packageWindowInput(value) }

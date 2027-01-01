@@ -98,7 +98,7 @@ public final class DailyReportPdfRenderer {
             for (PackageLine item : packages) {
                 writer.tableRowWithComment(new String[] {
                     text(item.recipientName()),
-                    text(item.recipientContact()),
+                    text(item.formattedContacts()),
                     text(item.destinationWithWindow()),
                     clientOutcomeLabel(item),
                     text(item.comment()),
@@ -219,7 +219,7 @@ public final class DailyReportPdfRenderer {
                     + " · " + item.outcome().frenchLabel();
             String route = text(item.pickupLabel()) + " → " + text(item.destinationLabel());
             String assignment = joinNonBlank(" · ", text(item.clientDisplayName()),
-                    item.recipientContact() == null ? null : "Contact : " + item.recipientContact(),
+                    item.formattedContacts() == null ? null : "Contact : " + item.formattedContacts(),
                     item.plannedCourierName() == null ? null : "Livreur prévu : " + item.plannedCourierName(),
                     actualCourierLabel(item));
             String finance = "Prévu " + ariary(item.expectedAmountToCollectAriary())

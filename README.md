@@ -156,6 +156,8 @@ Une journée clôturée peut être rouverte avec une raison auditée. Une fois c
 
 ### Import de colis dans une demande
 
+Les contacts du destinataire (par colis) et du retrait (par demande) sont des listes ordonnées. Le premier numéro est le principal. Les champs `contact` et `pickupContact` restent des chaînes : un numéro seul reste valable, plusieurs numéros nationaux sont séparés par `|`, par exemple `0340000000|0320000001`. Le contenu facultatif du colis (`packageContent`, 1 000 caractères) est indépendant du commentaire de livraison. Les liens d’appel affichent les numéros au format local. Le nom de page Facebook, lorsqu’il est renseigné, précède le nom du vendeur dans les vues opérationnelles.
+
 Le formulaire partagé entre le client et l'administration propose un import CSV et un modèle contenant tous les champs du colis. L'import remplit la liste modifiable de la demande ; l'enregistrement reste une action explicite après vérification. Pour un lieu textuel sans coordonnées, le premier résultat de la recherche géographique dans la zone desservie est retenu. Un lieu introuvable ou un tarif indisponible reste signalé et doit être corrigé avant l'envoi. Le retrait et la date sont choisis dans le formulaire pour l'ensemble des lignes. Le [format CSV complet](schemas/csv/README.md) décrit les colonnes et les exemples.
 
 ### Statuts persistés

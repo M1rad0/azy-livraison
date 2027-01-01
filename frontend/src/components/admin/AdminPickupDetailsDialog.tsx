@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { updateAdminPickupDetails, type DeliveryRequest } from '../../api/admin'
-import { isValidPhoneNumber, normalizePhoneNumber, PHONE_NUMBER_ERROR } from '../../phone'
+import { validContacts, normalizeContacts, CONTACTS_ERROR } from '../../parcelContacts'
 import { ConfirmDialog } from '../ConfirmDialog'
 import { PickupDetailsFields, type PickupDetailsDraft } from '../PickupDetailsFields'
 
@@ -16,12 +16,12 @@ export function AdminPickupDetailsDialog({ request, accessToken, onSaved, onClos
   const [error, setError] = useState<string>()
   async function save() {
     if (busy) return
-    if (value.pickupContact.trim() && !isValidPhoneNumber(value.pickupContact)) { setError(PHONE_NUMBER_ERROR); return }
+    if (value.pickupContact.trim() && !validContacts(value.pickupContact)) { setError(CONTACTS_ERROR); return }
     setBusy(true); setError(undefined)
     try {
       await updateAdminPickupDetails(request.id, request.version, {
         pickupTime: value.pickupTime || undefined,
-        pickupContact: value.pickupContact.trim() ? normalizePhoneNumber(value.pickupContact) : undefined,
+        pickupContact: value.pickupContact.trim() ? normalizeContacts(value.pickupContact) : undefined,
         pickupNote: value.pickupNote.trim() || undefined,
       }, accessToken)
       await onSaved(); onClose()

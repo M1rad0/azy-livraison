@@ -769,6 +769,28 @@ class DeliveryRequestApiIntegrationTest {
                 .andExpect(status().isBadRequest());
     }
 
+    @Test
+    void contactsKeepTheirOrderAndContentFollowsAMovedParcel() throws Exception {
+        String body = requestJson(false, false)
+                .replace("\"pickup\":", "\"pickupContact\":\"0320000001|0340000002\",\"pickup\":")
+                .replace("\"032 00 000 00\"", "\"0380000003|0320000004\",\"packageContent\":\"Deux robes\"");
+        var result = mockMvc.perform(post("/api/client/delivery-requests").with(client(CLIENT_ONE_ID))
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.pickupContact").value("0320000001|0340000002"))
+                .andExpect(jsonPath("$.packages[0].contact").value("0380000003|0320000004"))
+                .andExpect(jsonPath("$.packages[0].packageContent").value("Deux robes")).andReturn();
+        String id = objectMapper.readTree(result.getResponse().getContentAsString()).get("packages").get(0).get("id").asText();
+        mockMvc.perform(post(MOVE, "admin", id).with(admin()).contentType(MediaType.APPLICATION_JSON).content(NEW_PICKUP))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.pickupContact").value("0381415216"))
+                .andExpect(jsonPath("$.packages[0].contact").value("0380000003|0320000004"))
+                .andExpect(jsonPath("$.packages[0].packageContent").value("Deux robes"));
+        for (String invalid : java.util.List.of("0320000001|0320000001", "0320000001|", "0320000001|abc")) {
+            mockMvc.perform(post("/api/client/delivery-requests").with(client(CLIENT_ONE_ID))
+                            .contentType(MediaType.APPLICATION_JSON).content(body.replace("0320000001|0340000002", invalid)))
+                    .andExpect(status().is4xxClientError());
+        }
+    }
+
     private tools.jackson.databind.JsonNode createSinglePackage(boolean twoPackages) throws Exception {
         return objectMapper.readTree(mockMvc.perform(post("/api/client/delivery-requests").with(client(CLIENT_ONE_ID))
                         .contentType(MediaType.APPLICATION_JSON).content(requestJson(false, twoPackages)))

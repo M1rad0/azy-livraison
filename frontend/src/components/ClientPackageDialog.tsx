@@ -7,8 +7,9 @@ import { formatPricingDistanceSummary } from '../api/pricing'
 import { endOfOneHourWindow } from '../deliveryWindows'
 import { LocationPicker } from './LocationPicker'
 import { Button } from './Button'
-import { PhoneInput } from './PhoneInput'
-import { isValidPhoneNumber, normalizePhoneNumber, PHONE_NUMBER_ERROR } from '../phone'
+import { PHONE_NUMBER_ERROR } from '../phone'
+import { ContactFields } from './ParcelContacts'
+import { validContacts, normalizeContacts, CONTACTS_ERROR } from '../parcelContacts'
 import { AdminDeliveryFeeFields } from './admin/AdminDeliveryFeeDialog'
 
 export interface ClientPackageDraft {
@@ -20,6 +21,7 @@ export interface ClientPackageDraft {
   amountToCollectAriary: string
   mobileMoneyPaid: boolean
   collectDeliveryFeeFromSeller?: boolean
+  packageContent?: string
   deliveryComment?: string
   manualDeliveryFeeAriary?: string
   manualDeliveryFeeReason?: string
@@ -220,8 +222,8 @@ export function ClientPackageDialog({
       setError('Indiquez un contact pour la livraison.')
       return
     }
-    if (!isValidPhoneNumber(value.contact)) {
-      setError(PHONE_NUMBER_ERROR)
+    if (!validContacts(value.contact)) {
+      setError(value.contact.includes('|') ? CONTACTS_ERROR : PHONE_NUMBER_ERROR)
       return
     }
     if (!value.destination.label?.trim()) {
@@ -280,7 +282,7 @@ export function ClientPackageDialog({
       manualDeliveryFeeAriary: manualFee ? value.manualDeliveryFeeAriary : undefined,
       manualDeliveryFeeReason: manualFee ? value.manualDeliveryFeeReason?.trim() : undefined,
       clearManualDeliveryFee: allowManualFee && !reportCorrection && !manualFee ? value.clearManualDeliveryFee : undefined,
-      contact: normalizePhoneNumber(value.contact),
+      contact: normalizeContacts(value.contact),
       destination: {
         ...value.destination,
         label: value.destination.label.trim(),
@@ -319,16 +321,14 @@ export function ClientPackageDialog({
                 onChange={(event) => setValue({ ...value, recipientName: event.target.value })}
               />
             </label>
-            <label className="client-field">
-              <span>Contact client</span>
-              <PhoneInput
-                value={value.contact}
-                required
-                onChange={(event) => setValue({ ...value, contact: event.target.value })}
-              />
-            </label>
+            <ContactFields label="Contact client" required value={value.contact} onChange={contact => setValue({ ...value, contact })} />
           </div>
 
+          <label className="client-field">
+            <span>Contenu du colis · facultatif</span>
+            <input maxLength={1000} value={value.packageContent ?? ''} placeholder="Ex. 2 robes et 1 pantalon"
+              onChange={event => setValue({ ...value, packageContent: event.target.value })} />
+          </label>
           <div className="client-location-block">
             <div className="client-location-block__heading">
               <MapPin aria-hidden="true" />

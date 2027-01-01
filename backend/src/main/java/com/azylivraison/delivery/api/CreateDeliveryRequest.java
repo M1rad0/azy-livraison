@@ -17,7 +17,7 @@ public record CreateDeliveryRequest(
         Boolean saveAsDefaultPickup,
         @NotEmpty @Size(max = 500) List<@Valid CreateDeliveryPackageRequest> packages,
         LocalTime pickupTime,
-        @Size(max = 100) String pickupContact,
+        @Size(max = 1000) @ParcelContacts String pickupContact,
         @Size(max = 2000) String pickupNote) {
 
     public CreateDeliveryRequest(LocalDate requestedDate, DeliveryRequestKind requestKind,

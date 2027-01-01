@@ -1,3 +1,4 @@
+import { formatContacts } from '../../parcelContacts'
 import { useEffect, useMemo } from 'react'
 import { CircleMarker, MapContainer, Popup, TileLayer, Tooltip, useMap } from 'react-leaflet'
 import { latLngBounds, type LatLngTuple } from 'leaflet'
@@ -46,7 +47,7 @@ export function ManualDispatchMap({ draft, phase, selectedId, onSelect }: {
     : draft.packages.map((p) => ({ id: p.packageId, location: p.destination, title: dispatchPlace(p.destination).title,
       address: dispatchPlace(p.destination).address,
       courierId: draft.deliveries.find((d) => d.packageId === p.packageId)?.courierId,
-      details: [p.recipientName, p.serviceClientName, p.contact, formatOneHourWindow(p.desiredDeliveryTime, p.desiredDeliveryEndTime, undefined, p.deliveryTimePreference) ? `Créneau : ${formatOneHourWindow(p.desiredDeliveryTime, p.desiredDeliveryEndTime, undefined, p.deliveryTimePreference)}` : ''].filter(Boolean) }))
+      details: [p.recipientName, p.serviceClientName, formatContacts(p.contact ?? ''), formatOneHourWindow(p.desiredDeliveryTime, p.desiredDeliveryEndTime, undefined, p.deliveryTimePreference) ? `Créneau : ${formatOneHourWindow(p.desiredDeliveryTime, p.desiredDeliveryEndTime, undefined, p.deliveryTimePreference)}` : ''].filter(Boolean) }))
   // Colocated packages remain independently selectable inside a shared popup.
   const groups = new Map<string, typeof points>()
   for (const point of points) {

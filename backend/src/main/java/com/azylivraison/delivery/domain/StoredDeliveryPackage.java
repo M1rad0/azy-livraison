@@ -45,7 +45,8 @@ public record StoredDeliveryPackage(
         DeliveryTimePreference deliveryTimePreference,
         boolean canEdit,
         boolean collectDeliveryFeeFromSeller,
-        String deliveryComment) {
+        String deliveryComment,
+        String packageContent) {
 
     public StoredDeliveryPackage(UUID id, UUID deliveryRequestId, int sequenceNumber,
             String recipientName, boolean faritra, ConfirmedLocation destination, String contact,
@@ -67,7 +68,7 @@ public record StoredDeliveryPackage(
                 status, unassignedReason, finalOutcome, actualCollectedAriary, outcomeNote,
                 outcomeRecordedAt, outcomeRecordedByAccountId, returnCompletedAt, returnCompletedByAccountId,
                 carriedForwardFromPackageId, dispatchPlanId, priorityAt, version, createdAt, updatedAt,
-                desiredDeliveryEndTime, deliveryTimePreference, canEdit, collectDeliveryFeeFromSeller, null);
+                desiredDeliveryEndTime, deliveryTimePreference, canEdit, collectDeliveryFeeFromSeller, null, null);
     }
 
     public StoredDeliveryPackage(UUID id, UUID deliveryRequestId, int sequenceNumber,
