@@ -149,6 +149,7 @@ export interface DeliveryPackageRecord {
   desiredDeliveryEndsNextDay?: boolean
   deliveryTimePreference?: DeliveryTimePreference
   canEdit?: boolean
+  collected?: boolean
   pricingZoneId?: string | null
   pricingZoneName?: string | null
   deliveryFeeAriary?: number | null

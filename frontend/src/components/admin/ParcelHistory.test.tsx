@@ -4,6 +4,30 @@ import { ParcelHistory } from './ParcelHistory'
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
+it('loads custody only when requested and distinguishes the collector from the current courier', async () => {
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce(Response.json({
+      items: [{ id: 'p3', serviceDate: '2024-09-02', createdAt: '2024-09-01T10:00:00Z', kind: 'NORMAL',
+        pickup: 'Analakely', destination: 'Ivato', amount: 5000, status: 'AWAITING_DELIVERY' }],
+      page: 0, size: 20, totalElements: 1, totalPages: 1,
+    }))
+    .mockResolvedValueOnce(Response.json({
+      collector: 'Jean', holder: 'Rado', collectedAt: '2024-09-02T08:00:00Z',
+      events: [{ type: 'PARCEL_COLLECTED', occurredAt: '2024-09-02T08:00:00Z',
+        recordedAt: '2024-09-02T09:00:00Z', actor: 'Mirado', fromStatus: 'PENDING', toStatus: 'AWAITING_DELIVERY' }],
+    }))
+  vi.stubGlobal('fetch', fetchMock)
+  render(<ParcelHistory accessToken="test" />)
+  fireEvent.click(await screen.findByText('Ivato', { selector: 'summary strong' }))
+  expect(fetchMock).toHaveBeenCalledTimes(1)
+  fireEvent.click(screen.getByRole('button', { name: 'Voir la chronologie' }))
+  expect(await screen.findByText('Récupération validée')).toBeVisible()
+  expect(fetchMock.mock.calls[1][0]).toBe('/api/admin/delivery-packages/p3/timeline')
+  expect(screen.getByText('Jean')).toBeVisible()
+  expect(screen.getByText('Rado')).toBeVisible()
+  expect(screen.getByText(/Mirado/)).toHaveTextContent('Saisi le')
+})
+
 it('starts with all dates, combines pickup and date filters, and expands pickup notes', async () => {
   const fetchMock = vi.fn().mockImplementation(async () => Response.json({
     items: [{ id: 'p1', serviceDate: '2024-09-01', createdAt: '2024-08-28T10:00:00Z', kind: 'EXPRESS',
@@ -47,7 +71,7 @@ it('keeps applied courier and states while paging, then clears all filters', asy
   const toggle = screen.getByRole('button', { name: 'États · Tous', expanded: false })
   expect(screen.queryAllByRole('checkbox')).toHaveLength(0)
   fireEvent.click(toggle)
-  expect(screen.getAllByRole('checkbox')).toHaveLength(10)
+  expect(screen.getAllByRole('checkbox')).toHaveLength(11)
   fireEvent.click(screen.getByLabelText('Livré'))
   fireEvent.click(screen.getByLabelText('Reporté'))
   expect(toggle).toHaveTextContent('États · 2')

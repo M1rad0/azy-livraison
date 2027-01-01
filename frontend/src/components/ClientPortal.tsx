@@ -184,12 +184,12 @@ function RequestHistory({
                     <div><strong>{formatAriary(finalAmount)}</strong><small>{item.finalOutcome ? `frais facturés ${formatAriary(finalFee)}` : item.finalDeliveryFeeAriary != null || item.deliveryFeeAriary != null ? `dont ${formatAriary(applicableFee)} de livraison · à encaisser` : 'À encaisser'}{item.mobileMoneyPaid ? ' · Mobile Money signalé' : ''}</small></div>
                     <div className="client-history-packages__state">
                       <span className={`client-package-status client-package-status--${item.finalOutcome ? item.finalOutcome.toLowerCase() : 'processing'}`}>
-                        {item.finalOutcome ? PACKAGE_OUTCOME[item.finalOutcome] : PACKAGE_STATUS[item.status]}
+                        {item.finalOutcome ? PACKAGE_OUTCOME[item.finalOutcome] : item.collected ? 'Récupéré' : PACKAGE_STATUS[item.status]}
                       </span>
                       {item.finalOutcome === 'RETURN_TO_SENDER' && (
                         <small>{item.returnCompletedAt ? 'Remis à l’expéditeur' : 'Retour en attente'}</small>
                       )}
-                      {(item.canEdit || canCancel) && (
+                      {!item.collected && (item.canEdit || canCancel) && (
                         <div className="client-history-packages__actions" role="group" aria-label={`Actions pour ${item.recipientName}`}>
                           {item.canEdit && <>
                             <Button variant="secondary" size="small" onClick={() => onAction({ item, ownerAccountId: request.ownerAccountId, requestedDate: request.requestedDate, requestKind: request.requestKind, action: 'EDIT' })}><PencilLine aria-hidden="true" />Modifier</Button>

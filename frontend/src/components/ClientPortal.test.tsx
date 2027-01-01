@@ -233,6 +233,18 @@ describe('ClientPortal', () => {
     expect(createDeliveryRequest).not.toHaveBeenCalled()
   })
 
+  it('signale la récupération et bloque les actions du vendeur sur ce colis', async () => {
+    vi.mocked(listDeliveryRequests).mockResolvedValue([{ ...editableRequest,
+      packages: editableRequest.packages.map(item => ({ ...item, collected: true })) }])
+    render(<ClientPortal accessToken="client-token" />)
+    await screen.findByRole('heading', { name: 'Bonjour, Boutique Soa' })
+    fireEvent.click(screen.getByText('Boutique Analakely', { selector: '.client-history-card__identity strong' }))
+    expect(screen.getByText('Récupéré')).toBeVisible()
+    for (const name of ['Modifier', 'Reprogrammer', 'Déplacer', 'Annuler']) {
+      expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
+    }
+  })
+
   it('masque modification et reprogrammation après dispatch', async () => {
     vi.mocked(listDeliveryRequests).mockResolvedValue([{ ...editableRequest, packages: request.packages.map((item) => ({ ...item, canEdit: false, status: 'DISPATCHED', dispatchPlanId: 'plan' })) }])
     render(<ClientPortal accessToken="client-token" />)

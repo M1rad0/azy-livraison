@@ -154,6 +154,14 @@ La clôture manuelle n'est possible que lorsque tous les colis ont une issue fin
 
 Une journée clôturée peut être rouverte avec une raison auditée. Une fois clôturée, elle fournit un rapport général et un rapport par compte client, chacun en PDF et en véritable fichier Excel `.xlsx`. Les exports distinguent le livreur prévu du livreur réel et regroupent les synthèses par livreur réel. Le retour physique d'un colis peut encore être confirmé après la clôture : cette action est auditée, ne change aucun montant financier et apparaît dans les exports régénérés ensuite.
 
+### Suivi des récupérations
+
+Dans **Historique des colis**, déplier un colis puis choisir **Voir la chronologie**. La récupération est un fait distinct du dispatch : l’annulation du plan ne l’efface pas. Le détenteur présumé tient compte du livreur prévu après les échanges et des corrections du compte rendu. Un ancien report dont on connaît seulement le détenteur ne reçoit pas d’heure de récupération fictive.
+
+L’API admin `POST /api/admin/delivery-packages/collections` valide une récupération par lot avant le dispatch des demandes normales. Envoyer `date` (journée à Antananarivo), `action` (`COLLECT`, `CORRECT` ou `UNDO`) et `items` (1 à 500 objets avec `packageId` et `version`). Pour collecter ou corriger, préciser `courierId` et éventuellement `collectedAt` (instant ISO avec décalage). Sans heure, la validation utilise l’heure courante et la correction conserve l’heure initiale. Pour annuler, ne fournir ni livreur ni heure. Un conflit invalide tout le lot.
+
+La chronologie admin (`GET /api/admin/delivery-packages/{id}/timeline`) distingue la date effective de la saisie. Le vendeur voit « Récupéré » et ne peut plus modifier ce colis. Le dispatch existant reste disponible sans validation préalable à cette étape.
+
 ### Import de colis dans une demande
 
 Les contacts du destinataire (par colis) et du retrait (par demande) sont des listes ordonnées. Le premier numéro est le principal. Les champs `contact` et `pickupContact` restent des chaînes : un numéro seul reste valable, plusieurs numéros nationaux sont séparés par `|`, par exemple `0340000000|0320000001`. Le contenu facultatif du colis (`packageContent`, 1 000 caractères) est indépendant du commentaire de livraison. Les liens d’appel affichent les numéros au format local. Le nom de page Facebook, lorsqu’il est renseigné, précède le nom du vendeur dans les vues opérationnelles.

@@ -1,7 +1,7 @@
 import { ContactLinks } from '../ParcelContacts'
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import { ChevronDown, Package, PackageSearch, Search, Zap } from 'lucide-react'
-import { parcelHistory, type ParcelHistoryFilters } from '../../api/admin'
+import { parcelHistory, parcelTimeline, type ParcelTimeline, type ParcelHistoryFilters } from '../../api/admin'
 import type { CashListFilters } from '../../api/cashLedger'
 import { Button } from '../Button'
 import { formatAriary, formatDate } from './adminHelpers'
@@ -9,13 +9,71 @@ import { FinanceListPagination, useFinanceList } from './FinanceListControls'
 import './ParcelHistory.css'
 
 const labels: Record<string, string> = {
-  PENDING: 'En attente', DISPATCHED: 'Dispatché', UNASSIGNED: 'Non affecté',
+  PENDING: 'En attente', AWAITING_DELIVERY: 'En attente de livraison', DISPATCHED: 'Dispatché', UNASSIGNED: 'Non affecté',
   DELIVERED: 'Livré', POSTPONED: 'Reporté', RESCHEDULED: 'Reprogrammé',
   RETURN_TO_SENDER: 'À retourner', RETURNED: 'Rendu au vendeur', CANCELLED: 'Annulé', OMITTED: 'Omis du rapport',
 }
 const initialFilters: ParcelHistoryFilters = { pickup: '', courier: '', statuses: [] }
 const empty = { q: '', from: '', to: '', ...initialFilters }
 const dateTime = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Indian/Antananarivo' })
+
+const actions: Record<string, string> = {
+  REQUEST_CREATED: 'Demande créée', PACKAGE_ADDED: 'Colis ajouté',
+  PARCEL_COLLECTED: 'Récupération validée', COLLECTION_CORRECTED: 'Récupération corrigée',
+  COLLECTION_REVOKED: 'Récupération annulée', DISPATCH_CONFIRMED: 'Dispatch validé',
+  DISPATCH_CANCELLED: 'Dispatch annulé', PACKAGE_OUTCOME_RECORDED: 'Compte rendu',
+  PACKAGE_FOLLOW_UP_CHANGED: 'Suite du colis modifiée', PACKAGE_RETURN_COMPLETED: 'Retour confirmé',
+  PACKAGE_CARRIED_FORWARD: 'Report programmé', CARRIED_PACKAGE_PREPARED: 'Report préparé',
+  PACKAGE_MOVED_OUT: 'Retiré de la demande', PACKAGE_MOVED_IN: 'Transféré dans la demande',
+  PACKAGE_RESCHEDULED_BEFORE_PROCESSING: 'Date modifiée', PACKAGE_RESCHEDULED_FROM: 'Colis reprogrammé',
+  PACKAGE_CANCELLED_BEFORE_PROCESSING: 'Demande annulée', EXPRESS_CONFIRMED: 'Express confirmé',
+  EXPRESS_CANCELLED_BEFORE_PROCESSING: 'Express annulé',
+}
+
+function Timeline({ id, token }: { id: string; token: string }) {
+  const [open, setOpen] = useState(false)
+  const [timeline, setTimeline] = useState<ParcelTimeline>()
+  const [error, setError] = useState(false)
+  useEffect(() => {
+    if (!open) return
+    const controller = new AbortController()
+    parcelTimeline(token, id, controller.signal).then(data => {
+      if (!controller.signal.aborted) setTimeline(data)
+    }).catch(() => { if (!controller.signal.aborted) setError(true) })
+    return () => controller.abort()
+  }, [id, token, open])
+
+  return <section className="parcel-timeline">
+    <Button tone="admin" variant="secondary" size="small" aria-expanded={open} onClick={() => {
+      setTimeline(undefined)
+      setError(false)
+      setOpen(!open)
+    }}>
+      {open ? 'Masquer la chronologie' : 'Voir la chronologie'}
+    </Button>
+    {open && (error ? <p role="alert">Chronologie indisponible. Refermez puis réessayez.</p>
+      : !timeline ? <p role="status">Chargement de la chronologie…</p> : <>
+        {timeline.collectedAt && <p>Récupéré par <strong>{timeline.collector}</strong> le {dateTime.format(new Date(timeline.collectedAt))}</p>}
+        {timeline.holder && <p>Détenteur présumé : <strong>{timeline.holder}</strong></p>}
+        <ol>
+          {timeline.events.map((event, i) => {
+            const from = labels[event.fromStatus ?? '']
+            const to = labels[event.toStatus ?? '']
+            const when = dateTime.format(new Date(event.occurredAt))
+            const recorded = dateTime.format(new Date(event.recordedAt))
+            return <li key={i}>
+              <strong>{actions[event.type] ?? 'Colis modifié'}</strong>
+              <small>{when}{event.actor && ' · ' + event.actor}{when !== recorded && ' · Saisi le ' + recorded}</small>
+              {to && from !== to && <span>{from && from + ' → '}{to}</span>}
+              {(event.previousHolder || event.holder) && <span>
+                {event.previousHolder}{event.previousHolder && event.holder && ' → '}{event.holder}
+              </span>}
+            </li>
+          })}
+        </ol>
+      </>)}
+  </section>
+}
 
 export function ParcelHistory({ accessToken }: { accessToken: string }) {
   const [draft, setDraft] = useState(empty)
@@ -112,6 +170,7 @@ export function ParcelHistory({ accessToken }: { accessToken: string }) {
           <span><small>Destination</small>{p.destinationAddress || p.destination}{p.packageContent && <strong>Contenu : {p.packageContent}</strong>}{p.comment && <strong>{p.comment}</strong>}</span>
           <span><small>Montant prévu</small>{formatAriary(p.amount)}</span>
         </div>
+        <Timeline id={p.id} token={accessToken} />
       </details>)}
     {list.data && !list.error && <FinanceListPagination label="Pagination des colis" data={list.data} filters={list.filters} onChange={list.change} disabled={list.loading} />}
   </section>
