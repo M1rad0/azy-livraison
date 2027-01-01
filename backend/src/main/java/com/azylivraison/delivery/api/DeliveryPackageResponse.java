@@ -57,7 +57,7 @@ public record DeliveryPackageResponse(
         DeliveryTimePreference deliveryTimePreference,
         boolean canEdit,
         boolean collectDeliveryFeeFromSeller,
-        String deliveryComment, String packageContent) {
+        String deliveryComment, String packageContent, boolean collected) {
 
     static DeliveryPackageResponse from(StoredDeliveryPackage deliveryPackage) {
         return new DeliveryPackageResponse(
@@ -106,6 +106,7 @@ public record DeliveryPackageResponse(
                 deliveryPackage.updatedAt(),
                 deliveryPackage.deliveryTimePreference(),
                 deliveryPackage.canEdit(),
-                deliveryPackage.collectDeliveryFeeFromSeller(), deliveryPackage.deliveryComment(), deliveryPackage.packageContent());
+                deliveryPackage.collectDeliveryFeeFromSeller(), deliveryPackage.deliveryComment(), deliveryPackage.packageContent(),
+                deliveryPackage.collected());
     }
 }

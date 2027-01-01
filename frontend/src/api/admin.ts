@@ -1413,6 +1413,31 @@ export interface HistoricalParcel {
   courier?: string; status: string; amount: number
 }
 
+export interface ParcelTimeline {
+  id: string
+  version: number
+  collectedAt?: string | null
+  collectorId?: string | null
+  collector?: string | null
+  holderId?: string | null
+  holder?: string | null
+  events: {
+    packageId: string
+    type: string
+    fromStatus?: string | null
+    toStatus?: string | null
+    recordedAt: string
+    occurredAt: string
+    actor?: string | null
+    previousHolder?: string | null
+    holder?: string | null
+  }[]
+}
+
+export function parcelTimeline(token: string, id: string, signal: AbortSignal) {
+  return adminRequest<ParcelTimeline>(`delivery-packages/${encodeURIComponent(id)}/timeline`, token, { signal })
+}
+
 export interface ParcelHistoryFilters {
   pickup: string
   courier: string

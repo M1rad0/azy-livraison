@@ -49,6 +49,11 @@
 .parcel-history__row .admin-outcome-chip::before {
   content: ''; flex: none; width: .4rem; height: .4rem; background: currentColor; border-radius: 50%;
 }
+.parcel-history__row .is-awaiting_delivery { color: #126367; background: #ddf5f3; }
+.parcel-timeline { padding: .9rem; background: #f7f9fb; overflow-wrap: anywhere; }
+.parcel-timeline ol { list-style: none; padding: 0 0 0 .9rem; margin: .9rem 0 0 .35rem; border-left: 2px solid #dae3ec; }
+.parcel-timeline li { position: relative; display: grid; gap: .25rem; margin-top: .85rem; }
+.parcel-timeline li::before { content: ''; position: absolute; left: calc(-.9rem - 5px); top: .3rem; width: 8px; height: 8px; background: var(--coral); border-radius: 50%; }
 .parcel-history__row .is-dispatched { color: #17599a; background: #e7f1ff; }
 .parcel-history__row .is-unassigned { color: #9a351d; background: #ffe9e1; }
 .parcel-history__row .admin-outcome-chip.is-postponed { color: #8e3963; background: #fcebf3; }
