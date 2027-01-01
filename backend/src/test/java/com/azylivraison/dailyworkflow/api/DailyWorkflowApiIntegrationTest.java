@@ -1078,6 +1078,68 @@ class DailyWorkflowApiIntegrationTest {
     }
 
     @Test
+    void movingAHeldCarryForwardKeepsItsLineageAndCustodianWithoutAnotherPickup() throws Exception {
+        UUID source = packageId(createRequest(CLIENT_ID, SERVICE_DATE, 1), 0);
+        installPlan(SERVICE_DATE, List.of(source));
+        jdbcTemplate.update("""
+                UPDATE dispatch_package_outcome SET collector_courier_id = ?, distributor_courier_id = ?,
+                    transferred = TRUE WHERE delivery_package_id = ?
+                """, ACTUAL_COURIER_ID, PLANNED_COURIER_ID, source);
+        updateOutcome(source, "POSTPONED", null, 1);
+        closeClient(CLIENT_ID, 0);
+        LocalDate date = SERVICE_DATE.plusDays(4);
+        var result = mockMvc.perform(post("/api/admin/delivery-days/{date}/packages/{id}/carry-forward", SERVICE_DATE, source)
+                        .with(admin()).contentType(MediaType.APPLICATION_JSON).content("""
+                                {"targetDate":"%s","version":2,"heldByCourierId":"%s"}
+                                """.formatted(date, PLANNED_COURIER_ID)))
+                .andExpect(status().isOk()).andReturn();
+        UUID held = UUID.fromString(objectMapper.readTree(result.getResponse().getContentAsString()).path("packageId").asText());
+        var original = jdbcTemplate.queryForMap("SELECT * FROM delivery_package WHERE id = ?", source);
+        JsonNode target = createRequest(CLIENT_ID, date, 1);
+        UUID ordinary = packageId(target, 0);
+        mockMvc.perform(post("/api/admin/manual-dispatch-drafts").with(admin())
+                        .header("Idempotency-Key", "move-held-parcel").contentType(MediaType.APPLICATION_JSON).content("""
+                                {"serviceDate":"%s","courierIds":["%s"],
+                                 "hubOverride":{"label":"Hub","latitude":-18.9,"longitude":47.5}}
+                                """.formatted(date, PLANNED_COURIER_ID)))
+                .andExpect(status().isOk());
+
+        String move = "/api/{role}/delivery-packages/{id}/move";
+        var split = mockMvc.perform(post(move, "admin", held).with(admin())
+                        .contentType(MediaType.APPLICATION_JSON).content("""
+                                {"expectedVersion":0,"pickup":{"label":"Dépôt Est","query":"Dépôt Est",
+                                 "latitude":-18.89,"longitude":47.55}}
+                                """))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.packages[0].id").value(held.toString()))
+                .andExpect(jsonPath("$.packages[0].carriedForwardFromPackageId").value(source.toString())).andReturn();
+        assertMovedHeldParcel(date, held, objectMapper.readTree(split.getResponse().getContentAsString()).path("id").asText(), ordinary);
+
+        mockMvc.perform(post(move, "client", held).with(client(CLIENT_ID))
+                        .contentType(MediaType.APPLICATION_JSON).content("""
+                                {"expectedVersion":1,"targetRequestId":"%s","targetRequestVersion":%d}
+                                """.formatted(target.path("id").asText(), target.path("version").asLong())))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.packages.length()").value(2))
+                .andExpect(jsonPath("$.packages[?(@.id == '" + held + "')].carriedForwardFromPackageId").value(source.toString()));
+        assertMovedHeldParcel(date, held, target.path("id").asText(), ordinary);
+        assertThat(jdbcTemplate.queryForMap("SELECT * FROM delivery_package WHERE id = ?", source)).isEqualTo(original);
+        assertThat(jdbcTemplate.queryForMap("""
+                SELECT id, held_by_courier_id, priority_at FROM delivery_package WHERE carried_forward_from_package_id = ?
+                """, source)).containsEntry("id", held).containsEntry("held_by_courier_id", PLANNED_COURIER_ID)
+                .containsEntry("priority_at", original.get("priority_at"));
+    }
+
+    private void assertMovedHeldParcel(LocalDate date, UUID held, String requestId, UUID ordinary) throws Exception {
+        String moved = "$.packages[?(@.packageId == '" + held + "')]";
+        mockMvc.perform(get("/api/admin/manual-dispatch-drafts/active").param("date", date.toString()).with(admin()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.packages.length()").value(2))
+                .andExpect(jsonPath(moved + ".deliveryRequestId").value(requestId))
+                .andExpect(jsonPath(moved + ".heldByCourierId").value(PLANNED_COURIER_ID.toString()))
+                .andExpect(jsonPath("$.pickups.length()").value(1))
+                .andExpect(jsonPath("$.pickups[0].packageIds.length()").value(1))
+                .andExpect(jsonPath("$.pickups[0].packageIds[0]").value(ordinary.toString()));
+    }
+
+    @Test
     void exposesRequestedWindowsInTheDailyReportWithoutChangingTheirTimes() throws Exception {
         UUID source = packageId(createRequest(CLIENT_ID, SERVICE_DATE, 1), 0);
         jdbcTemplate.update("UPDATE delivery_package SET desired_delivery_time = '23:00:00', desired_delivery_end_time = '01:00:00', delivery_time_preference = 'CUSTOM' WHERE id = ?", source);
