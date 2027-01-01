@@ -1253,7 +1253,10 @@ class DispatchApiIntegrationTest {
                     departure_location_label, departure_latitude, departure_longitude)
                 VALUES (?, 'Jean', 'MOTO', '08:00:00', 'Ankadivato', -18.91, 47.54)
                 """, receiver);
-        jdbcTemplate.update("UPDATE delivery_package SET held_by_courier_id = ?, delivery_fee_ariary = 6500, final_delivery_fee_ariary = 6500 WHERE id = ?", COURIER_ID, PACKAGE_ID);
+        jdbcTemplate.update("""
+                UPDATE delivery_package SET collected_at = CURRENT_TIMESTAMP, collected_by_courier_id = ?,
+                    held_by_courier_id = ?, delivery_fee_ariary = 6500, final_delivery_fee_ariary = 6500 WHERE id = ?
+                """, COURIER_ID, COURIER_ID, PACKAGE_ID);
         ManualDispatchDraft draft = manualDraft("held-parcel-transfer", List.of(COURIER_ID, receiver));
         assertTrue(draft.pickups().isEmpty());
         assertEquals(COURIER_ID, draft.packages().getFirst().heldByCourierId());
@@ -1269,6 +1272,22 @@ class DispatchApiIntegrationTest {
         UUID plan = UUID.fromString(objectMapper.readTree(result.getResponse().getContentAsString()).path("plan").path("id").asText());
         assertEquals(0, jdbcTemplate.queryForObject("SELECT COUNT(*) FROM dispatch_stop WHERE dispatch_plan_id = ? AND stop_type = 'PICKUP'", Integer.class, plan));
         assertEquals(1, jdbcTemplate.queryForObject("SELECT COUNT(*) FROM dispatch_stop WHERE dispatch_plan_id = ? AND courier_id = ? AND stop_type = 'START'", Integer.class, plan, COURIER_ID));
+        mockMvc.perform(get("/api/admin/delivery-packages/{id}/timeline", PACKAGE_ID).with(admin()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.collectorId").value(COURIER_ID.toString()))
+                .andExpect(jsonPath("$.holderId").value(receiver.toString()));
+        mockMvc.perform(post("/api/admin/dispatch-plans/{id}/cancel", plan).with(admin())
+                        .contentType(MediaType.APPLICATION_JSON).content("""
+                                {"expectedVersion":0,"reason":"Livreur indisponible"}
+                                """))
+                .andExpect(status().isOk());
+        mockMvc.perform(get("/api/admin/delivery-packages/{id}/timeline", PACKAGE_ID).with(admin()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.holderId").value(COURIER_ID.toString()))
+                .andExpect(jsonPath("$.collectedAt").isNotEmpty())
+                .andExpect(jsonPath("$.events[1].type").value("DISPATCH_CONFIRMED"))
+                .andExpect(jsonPath("$.events[2].type").value("DISPATCH_CANCELLED"))
+                .andExpect(jsonPath("$.events[2].toStatus").value("AWAITING_DELIVERY"));
         verifyNoInteractions(optimizationFacade);
     }
 

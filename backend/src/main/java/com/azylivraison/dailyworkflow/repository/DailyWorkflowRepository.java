@@ -266,24 +266,27 @@ public class DailyWorkflowRepository {
         // Explicit custody and actual hand-offs take precedence over the original pickup.
         UUID holder = item.deliveryPackage().followUpCourierId();
         if (holder == null) holder = item.deliveryPackage().actualCourierId();
-        if (holder == null) {
-            // POSTPONED clears the outcome's actual courier. Retain the last real handler
-            // from the immutable audit trail before falling back to the final dispatch.
-            List<String> events = jdbcTemplate.queryForList("""
-                    SELECT payload_json FROM delivery_event
-                    WHERE delivery_package_id = ? AND event_type = 'PACKAGE_OUTCOME_RECORDED'
-                      AND payload_json LIKE '%"actualCourierId":"%'
-                    ORDER BY created_at DESC LIMIT 1
-                    """, String.class, item.deliveryPackage().packageId());
-            if (!events.isEmpty()) {
-                var matcher = java.util.regex.Pattern.compile("\\\"actualCourierId\\\":\\\"([0-9a-fA-F-]{36})\\\"")
-                        .matcher(events.getFirst());
-                if (matcher.find()) holder = UUID.fromString(matcher.group(1));
-            }
-        }
+        if (holder == null) holder = lastActualCourier(item.deliveryPackage().packageId());
         if (holder == null) holder = item.suggestedHolderCourierId();
         String name = holder == null ? null : findCourierSnapshot(holder).map(CourierSnapshot::name).orElse(null);
         return new PostponedPackage(item.serviceDate(), item.deliveryPackage(), holder, name);
+    }
+
+    public UUID lastActualCourier(UUID packageId) {
+        // POSTPONED clears the outcome's actual courier. Retain the last real handler
+        // from the immutable audit trail before falling back to the final dispatch.
+        List<String> events = jdbcTemplate.queryForList("""
+                SELECT payload_json FROM delivery_event
+                WHERE delivery_package_id = ? AND event_type = 'PACKAGE_OUTCOME_RECORDED'
+                  AND payload_json LIKE '%"actualCourierId":"%'
+                ORDER BY created_at DESC LIMIT 1
+                """, String.class, packageId);
+        if (!events.isEmpty()) {
+            var matcher = java.util.regex.Pattern.compile("\\\"actualCourierId\\\":\\\"([0-9a-fA-F-]{36})\\\"")
+                    .matcher(events.getFirst());
+            if (matcher.find()) return UUID.fromString(matcher.group(1));
+        }
+        return null;
     }
 
     public ConfirmedLocation pickupForRequest(UUID requestId) {
@@ -322,11 +325,12 @@ public class DailyWorkflowRepository {
         if (details != null || holder != null) {
             jdbcTemplate.update("""
                     INSERT INTO delivery_event (id, delivery_request_id, delivery_package_id, event_type,
-                        from_status, to_status, actor_account_id, payload_json, created_at)
-                    VALUES (?, ?, ?, 'CARRIED_PACKAGE_PREPARED', 'PENDING', 'PENDING', ?, ?, ?)
+                        from_status, to_status, actor_account_id, payload_json, created_at, holder_id, holder_name)
+                    VALUES (?, ?, ?, 'CARRIED_PACKAGE_PREPARED', 'PENDING', 'PENDING', ?, ?, ?, ?,
+                        (SELECT name FROM courier_profile WHERE id = ?))
                     """, UUID.randomUUID(), created.requestId(), created.packageId(), actor,
                     "{\"detailsModified\":" + (details != null) + ",\"heldByCourierId\":"
-                            + jsonString(holder == null ? null : holder.toString()) + "}", timestamp(now));
+                            + jsonString(holder == null ? null : holder.toString()) + "}", timestamp(now), holder, holder);
         }
     }
 
@@ -435,6 +439,11 @@ public class DailyWorkflowRepository {
         return count == null ? 0 : count;
     }
 
+    public boolean hasRecordedPickup(UUID packageId) {
+        return Boolean.TRUE.equals(jdbcTemplate.queryForObject(
+                "SELECT collected_at IS NOT NULL FROM delivery_package WHERE id = ?", Boolean.class, packageId));
+    }
+
     public void cancelPackage(PackageForUpdate source, UUID actorAccountId, Instant now) {
         int cancelled = jdbcTemplate.update("""
                 UPDATE delivery_package
@@ -524,7 +533,7 @@ public class DailyWorkflowRepository {
                         + ",\"actualCourierVehicleType\":"
                         + jsonString(actualCourier == null ? null : actualCourier.vehicleType())
                         + "}",
-                now);
+                now, actualCourier);
     }
 
     public Optional<CourierSnapshot> findCourierSnapshot(UUID courierId) {
@@ -555,7 +564,7 @@ public class DailyWorkflowRepository {
                 timestamp(now), source.packageId());
         insertDeliveryEvent(source, "PACKAGE_FOLLOW_UP_CHANGED", source.effectiveFollowUp().name(),
                 target.name(), actorAccountId, "{\"holderCourierId\":"
-                        + jsonString(holder == null ? null : holder.courierId().toString()) + "}", now);
+                        + jsonString(holder == null ? null : holder.courierId().toString()) + "}", now, holder);
     }
 
     public void markReturnCompleted(PackageForUpdate source, UUID actorAccountId, Instant now) {
@@ -837,13 +846,19 @@ public class DailyWorkflowRepository {
             UUID actorAccountId,
             String payload,
             Instant now) {
+        insertDeliveryEvent(source, eventType, fromStatus, toStatus, actorAccountId, payload, now, null);
+    }
+
+    private void insertDeliveryEvent(PackageForUpdate source, String eventType, String fromStatus, String toStatus,
+            UUID actorAccountId, String payload, Instant now, CourierSnapshot courier) {
         jdbcTemplate.update("""
                 INSERT INTO delivery_event (
                     id, delivery_request_id, delivery_package_id, event_type,
-                    from_status, to_status, actor_account_id, payload_json, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    from_status, to_status, actor_account_id, payload_json, created_at, holder_id, holder_name, actor_name
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT display_name FROM app_account WHERE id = ?))
                 """, UUID.randomUUID(), source.deliveryRequestId(), source.packageId(), eventType,
-                fromStatus, toStatus, actorAccountId, payload, timestamp(now));
+                fromStatus, toStatus, actorAccountId, payload, timestamp(now),
+                courier == null ? null : courier.courierId(), courier == null ? null : courier.name(), actorAccountId);
     }
 
     private OperationDay mapDay(ResultSet resultSet) throws SQLException {

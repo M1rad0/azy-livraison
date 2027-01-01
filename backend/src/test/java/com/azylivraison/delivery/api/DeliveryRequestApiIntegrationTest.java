@@ -750,6 +750,58 @@ class DeliveryRequestApiIntegrationTest {
     }
 
     @Test
+    void collectionsAreAtomicVersionedRestrictedAndReversible() throws Exception {
+        String date = java.time.LocalDate.now(java.time.ZoneId.of("Indian/Antananarivo")).toString();
+        var parcels = objectMapper.readTree(mockMvc.perform(post("/api/client/delivery-requests").with(client(CLIENT_ONE_ID))
+                        .contentType(MediaType.APPLICATION_JSON).content(requestJson(false, true).replace("2099-08-24", date)))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString()).get("packages");
+        String id = parcels.get(0).get("id").asText();
+        String second = parcels.get(1).get("id").asText();
+        String path = "/api/admin/delivery-packages/collections";
+        String timeline = "/api/admin/delivery-packages/" + id + "/timeline";
+        UUID firstCourier = UUID.randomUUID();
+        UUID other = UUID.randomUUID();
+        jdbcTemplate.update("""
+                INSERT INTO courier_profile(id,name,active,vehicle_type,default_departure_time,
+                    departure_location_label,departure_latitude,departure_longitude)
+                VALUES (?,'Rado',TRUE,'MOTO','06:00','Depart',-18.9,47.5),
+                       (?,'Jean',TRUE,'MOTO','06:00','Depart',-18.9,47.5)
+                """, firstCourier, other);
+        String body = """
+                {"date":"%s","action":"COLLECT","courierId":"%s","items":[
+                  {"packageId":"%s","version":0},{"packageId":"%s","version":0}]}
+                """.formatted(date, firstCourier, id, second);
+        mockMvc.perform(post(path).with(client(CLIENT_ONE_ID)).contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get(timeline).with(client(CLIENT_ONE_ID))).andExpect(status().isForbidden());
+        mockMvc.perform(post(path).with(admin()).contentType(MediaType.APPLICATION_JSON)
+                        .content(body.replace("0}]", "7}]"))).andExpect(status().isConflict());
+        mockMvc.perform(get(timeline).with(admin())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.events.length()").value(1)).andExpect(jsonPath("$.version").value(0));
+        mockMvc.perform(post(path).with(admin()).contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isNoContent());
+        mockMvc.perform(get("/api/client/delivery-requests").with(client(CLIENT_ONE_ID)))
+                .andExpect(jsonPath("$[0].packages[0].collected").value(true))
+                .andExpect(jsonPath("$[0].packages[0].holderId").doesNotExist());
+        mockMvc.perform(post(MOVE, "client", id).with(client(CLIENT_ONE_ID)).contentType(MediaType.APPLICATION_JSON)
+                        .content(NEW_PICKUP.replace(":0", ":1"))).andExpect(status().isConflict());
+        mockMvc.perform(get("/api/admin/delivery-packages/history").with(admin())
+                        .param("status", "AWAITING_DELIVERY").param("courier", "Rado"))
+                .andExpect(jsonPath("$.totalElements").value(2));
+        mockMvc.perform(post(path).with(admin()).contentType(MediaType.APPLICATION_JSON)
+                        .content(body.replace("COLLECT", "CORRECT").replace(firstCourier.toString(), other.toString())
+                                .replace(":0}", ":1}"))).andExpect(status().isNoContent());
+        mockMvc.perform(get(timeline).with(admin())).andExpect(jsonPath("$.holder").value("Jean"))
+                .andExpect(jsonPath("$.events[1].actor").isNotEmpty())
+                .andExpect(jsonPath("$.events[2].previousHolder").value("Rado"));
+        mockMvc.perform(post(path).with(admin()).contentType(MediaType.APPLICATION_JSON).content("""
+                {"date":"%s","action":"UNDO","items":[{"packageId":"%s","version":2}]}
+                """.formatted(date, id))).andExpect(status().isNoContent());
+        mockMvc.perform(get(timeline).with(admin())).andExpect(jsonPath("$.holder").doesNotExist())
+                .andExpect(jsonPath("$.events[3].toStatus").value("PENDING"));
+    }
+
+    @Test
     void searchesAcrossSellersAndDatesAtPackageLevelWithoutExposingOtherAccountsToClients() throws Exception {
         createSinglePackage(true);
         createRequestId(CLIENT_TWO_ID, "2099-08-25");

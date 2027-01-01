@@ -33,7 +33,7 @@ public class AdminPackageHistoryController {
     public record Page(List<Parcel> items, long totalElements, int page, int size, long totalPages) {}
 
     public enum HistoryStatus {
-        PENDING, DISPATCHED, UNASSIGNED, DELIVERED, POSTPONED, RESCHEDULED,
+        PENDING, AWAITING_DELIVERY, DISPATCHED, UNASSIGNED, DELIVERED, POSTPONED, RESCHEDULED,
         RETURN_TO_SENDER, RETURNED, CANCELLED, OMITTED
     }
 
@@ -47,15 +47,17 @@ public class AdminPackageHistoryController {
                   AND assignment.delivery_package_id = p.id
             LEFT JOIN dispatch_plan_courier courier ON courier.dispatch_plan_id = p.dispatch_plan_id
                   AND courier.courier_id = assignment.distributor_courier_id
+            LEFT JOIN courier_profile holder ON holder.id = p.held_by_courier_id
             LEFT JOIN delivery_package next_parcel ON next_parcel.carried_forward_from_package_id = p.id
             WHERE 1 = 1
             """;
     private static final String DATE = "COALESCE(plan.service_date, r.requested_date)";
-    private static final String COURIER = "COALESCE(p.follow_up_courier_name, p.actual_delivery_courier_name, courier.courier_name)";
+    private static final String COURIER = "COALESCE(p.follow_up_courier_name, p.actual_delivery_courier_name, courier.courier_name, holder.name)";
     private static final String CURRENT_STATUS = """
             CASE WHEN next_parcel.id IS NOT NULL THEN 'RESCHEDULED'
                  WHEN p.cancelled_before_processing_at IS NOT NULL THEN 'CANCELLED'
                  WHEN COALESCE(p.follow_up_return_completed_at, p.return_completed_at) IS NOT NULL THEN 'RETURNED'
+                 WHEN p.status = 'PENDING' AND p.collected_at IS NOT NULL AND p.final_outcome IS NULL THEN 'AWAITING_DELIVERY'
                  ELSE COALESCE(p.follow_up_outcome, p.final_outcome, p.status) END
             """;
     private static final String SELECT = """

@@ -453,6 +453,9 @@ public class DailyWorkflowService {
             throw new DailyWorkflowNotFoundException("Ce colis est introuvable.");
         }
         requireVersion(expectedVersion, deliveryPackage.version(), "Le colis a été modifié entre-temps.");
+        if (requiredOwnerAccountId != null && repository.hasRecordedPickup(packageId)) {
+            throw new DailyWorkflowConflictException("Ce colis a déjà été récupéré.");
+        }
         if (deliveryPackage.technicalStatus() != DeliveryPackageStatus.PENDING
                 || deliveryPackage.finalOutcome() != null) {
             throw new DailyWorkflowConflictException("Seul un colis encore en attente peut être annulé.");

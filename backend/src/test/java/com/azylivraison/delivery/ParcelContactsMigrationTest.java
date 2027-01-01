@@ -42,6 +42,22 @@ class ParcelContactsMigrationTest {
                     .containsEntry("contact", "0320000002").containsEntry("package_content", null);
             assertThat(jdbc.queryForObject("SELECT pickup_contact FROM delivery_request WHERE id = ?", String.class, request))
                     .isEqualTo("0340000001");
+
+            UUID holder = UUID.randomUUID();
+            jdbc.update("""
+                    INSERT INTO courier_profile(id,name,active,vehicle_type,default_departure_time,
+                        departure_location_label,departure_latitude,departure_longitude)
+                    VALUES (?,'Rado',TRUE,'MOTO','06:00','Depart',-18.9,47.5)
+                    """, holder);
+            jdbc.update("UPDATE delivery_package SET held_by_courier_id = ? WHERE id = ?", holder, parcel);
+            Flyway.configure().dataSource(db).target(MigrationVersion.fromVersion("39")).load().migrate();
+            assertThat(jdbc.queryForMap("""
+                    SELECT held_by_courier_id, collected_at, collected_by_courier_id FROM delivery_package WHERE id = ?
+                    """, parcel)).containsEntry("held_by_courier_id", holder)
+                    .containsEntry("collected_at", null).containsEntry("collected_by_courier_id", null);
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> jdbc.update(
+                    "UPDATE delivery_package SET collected_at = CURRENT_TIMESTAMP WHERE id = ?", parcel))
+                    .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
         }
     }
 }

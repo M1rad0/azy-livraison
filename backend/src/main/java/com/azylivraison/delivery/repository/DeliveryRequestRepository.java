@@ -206,8 +206,9 @@ public class DeliveryRequestRepository {
 
     public void copyParcelCustody(UUID sourcePackageId, UUID targetPackageId) {
         jdbcTemplate.update("""
-                UPDATE delivery_package SET held_by_courier_id = (
-                    SELECT source.held_by_courier_id FROM delivery_package source WHERE source.id = ?
+                UPDATE delivery_package SET (held_by_courier_id, collected_at, collected_by_courier_id) = (
+                    SELECT source.held_by_courier_id, source.collected_at, source.collected_by_courier_id
+                    FROM delivery_package source WHERE source.id = ?
                 ) WHERE id = ?
                 """, sourcePackageId, targetPackageId);
     }
@@ -766,7 +767,8 @@ public class DeliveryRequestRepository {
                 DeliveryTimePreference.valueOf(resultSet.getString("delivery_time_preference")),
                 resultSet.getBoolean("can_edit"),
                 resultSet.getBoolean("collect_delivery_fee_from_seller"),
-                resultSet.getString("delivery_comment"), resultSet.getString("package_content"));
+                resultSet.getString("delivery_comment"), resultSet.getString("package_content"),
+                resultSet.getTimestamp("collected_at") != null);
     }
 
     private Long nullableLong(ResultSet resultSet, String column) throws SQLException {

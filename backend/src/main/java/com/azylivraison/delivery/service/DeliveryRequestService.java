@@ -391,7 +391,8 @@ public class DeliveryRequestService {
                 input.collectDeliveryFeeFromSeller() == null ? source.collectDeliveryFeeFromSeller()
                         : input.collectDeliveryFeeFromSeller(), input.deliveryComment() == null
                             ? source.deliveryComment() : normalizeNullable(input.deliveryComment()),
-                input.packageContent() == null ? source.packageContent() : normalizeNullable(input.packageContent()));
+                input.packageContent() == null ? source.packageContent() : normalizeNullable(input.packageContent()),
+                source.collected());
         repository.updatePackage(source, edited, actorId, now);
         if (manualFee || clearManualFee) repository.recordManualDeliveryFeeChange(source, edited, actorId, now);
         if (input.pickup() != null) {
@@ -399,6 +400,10 @@ public class DeliveryRequestService {
                 throw new DeliveryPackageConflictException("Le point de retrait de cette demande n'est plus modifiable.");
             }
             ConfirmedLocation pickup = location(input.pickup());
+            if (!pickup.equals(request.pickup()) && ownerAccountId != null
+                    && request.packages().stream().anyMatch(StoredDeliveryPackage::collected)) {
+                throw new DeliveryPackageConflictException("La récupération a déjà commencé à ce point.");
+            }
             if (!pickup.equals(request.pickup())) repository.updatePickup(request.id(), packageId, pickup, now);
         }
         if (request.requestKind() == DeliveryRequestKind.NORMAL)
@@ -468,7 +473,8 @@ public class DeliveryRequestService {
                 input.collectDeliveryFeeFromSeller() == null ? source.collectDeliveryFeeFromSeller()
                         : input.collectDeliveryFeeFromSeller(), input.deliveryComment() == null
                             ? source.deliveryComment() : normalizeNullable(input.deliveryComment()),
-                input.packageContent() == null ? source.packageContent() : normalizeNullable(input.packageContent()));
+                input.packageContent() == null ? source.packageContent() : normalizeNullable(input.packageContent()),
+                source.collected());
         // Descriptive corrections never recreate collections, outcomes, tariffs or routing assignments.
         repository.updatePackage(source, edited, actorId, now, "PACKAGE_DETAILS_CORRECTED_IN_REPORT");
         return repository.findById(request.id()).map(DeliveryRequestResponse::from)
@@ -504,7 +510,7 @@ public class DeliveryRequestService {
                 source.effectiveWeightKg(), source.weightSource(), DeliveryPackageStatus.PENDING, null,
                 null, null, null, null, null, null, null, source.id(), null, source.priorityAt(), 0, now, now,
                 source.desiredDeliveryEndTime(), source.deliveryTimePreference(), true,
-                source.collectDeliveryFeeFromSeller(), source.deliveryComment(), source.packageContent());
+                source.collectDeliveryFeeFromSeller(), source.deliveryComment(), source.packageContent(), source.collected());
         StoredDeliveryRequest rescheduled = new StoredDeliveryRequest(
                 newRequestId, request.ownerAccountId(), null, null, DeliveryRequestKind.NORMAL, null, actorId, target,
                 input.pickup() == null ? request.pickup() : location(input.pickup()),
@@ -527,6 +533,9 @@ public class DeliveryRequestService {
         // Read again after the day lock so a concurrent closure cannot leave a stale capability.
         request = repository.findById(request.id()).orElseThrow(() -> new DeliveryRequestNotFoundException(packageId));
         StoredDeliveryPackage source = packageIn(request, packageId);
+        if (ownerAccountId != null && source.collected()) {
+            throw new DeliveryPackageConflictException("Ce colis a déjà été récupéré.");
+        }
         if (source.version() != expectedVersion) throw new DeliveryPackageConflictException(
                 "Ce colis a ete modifie entre-temps. Rechargez la page avant de continuer.");
         if (!source.canEdit()) throw new DeliveryPackageConflictException(
@@ -590,7 +599,7 @@ public class DeliveryRequestService {
                 now,
                 window.end(), window.preference(), true,
                 Boolean.TRUE.equals(input.collectDeliveryFeeFromSeller()), normalizeNullable(input.deliveryComment()),
-                normalizeNullable(input.packageContent()));
+                normalizeNullable(input.packageContent()), false);
     }
 
     private void validateManualFee(CreateDeliveryPackageRequest input, boolean administrator) {

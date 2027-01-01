@@ -30,6 +30,7 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
         AdminExpressDeliveryController.class,
         ClientDeliveryPackageController.class,
         AdminDeliveryPackageController.class,
+        ParcelCustodyController.class,
         PublicPricingController.class
 })
 public class DeliveryRequestExceptionHandler {
