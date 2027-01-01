@@ -51,7 +51,7 @@ describe('dispatch briefing model', () => {
     draft.packages = draft.packages.map((item) => ({ ...item, pickupTime: '07:45:00', pickupContact: '0381415216', pickupNote: 'Entrée côté cour.' }))
     const courier = buildDispatchBriefing(draft).couriers[0]
     const text = generateCourierBriefing(courier, draft.serviceDate, { [draft.packages[0].ownerAccountId]: '0340000000' })
-    expect(text).toContain('contact vendeur : 0381415216')
+    expect(text).toContain('contact vendeur : 038 14 152 16')
     expect(text).not.toContain('0340000000')
     expect(text).toContain('Heure indicative : 07:45')
     expect(text).toContain('Note : Entrée côté cour.')
@@ -107,7 +107,7 @@ describe('dispatch briefing model', () => {
       pickup: { ...draft.packages[0].pickup, label: 'Dépôt Soa', query: 'Adresse trop longue, Madagascar' },
       destination: { ...draft.packages[0].destination, label: 'Portail bleu' } }]
     const fr = generateCourierBriefing(courier, draft.serviceDate, undefined, 'fr', [], [], returns)
-    expect(fr).toContain('Colis à retourner :\n- Ramener le colis : Portail bleu — retourner au point de récupération Dépôt Soa — client : Boutique Soa — contact : 0381415216')
+    expect(fr).toContain('Colis à retourner :\n- Ramener le colis : Portail bleu — retourner au point de récupération Dépôt Soa — client : Boutique Soa — contact : 038 14 152 16')
     expect(fr.split('Colis à retourner :')[0]).not.toContain('Portail bleu')
     expect(fr).not.toContain('Adresse trop longue')
     expect(generateCourierBriefing(courier, draft.serviceDate, undefined, 'mg', [], [], returns)).toContain('Entana haverina :')

@@ -1,3 +1,4 @@
+import { ContactLinks } from '../ParcelContacts'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   BadgeCheck,
@@ -485,12 +486,13 @@ export function AdminDailyOperationsPanel({
                   deliveryPackage.deliveryTimePreference)
                 return (
                 <article className={`admin-day-package${clientClosed ? ' is-client-closed' : ''}`} key={deliveryPackage.packageId}>
-                  <div className="admin-day-package__identity"><span>{deliveryPackage.sequenceNumber}</span><div><small>{deliveryPackage.ownerDisplayName}{clientClosed ? ' · compte clôturé' : ''}</small><strong>{deliveryPackage.recipientName}</strong><em>{deliveryPackage.contact}</em></div></div>
+                  <div className="admin-day-package__identity"><span>{deliveryPackage.sequenceNumber}</span><div><small>{deliveryPackage.ownerDisplayName}{clientClosed ? ' · compte clôturé' : ''}</small><strong>{deliveryPackage.recipientName}</strong><em><ContactLinks value={deliveryPackage.contact} /></em></div></div>
                   <div>
                     <small>Livraison</small>
                     <strong><MapPin aria-hidden="true" />{destination.title}</strong>
                     {destination.address && <em>{destination.address}</em>}
                     <em>Créneau demandé : {deliveryWindow ?? 'Non précisé'}</em>
+                    {deliveryPackage.packageContent && <em>Contenu : {deliveryPackage.packageContent}</em>}
                     {deliveryPackage.deliveryComment && <em>Commentaire : {deliveryPackage.deliveryComment}</em>}
                     {deliveryPackage.followUpOutcome ? (
                       holderName && <em className="admin-follow-up-detail">

@@ -1,3 +1,4 @@
+import { ContactLinks } from './ParcelContacts'
 import { useMemo, useState, type ComponentProps } from 'react'
 import {
   AlertTriangle,
@@ -19,7 +20,7 @@ import {
 import type { Location } from '../api/csvImports'
 import { formatOneHourWindow } from '../deliveryWindows'
 import { MAX_CLIENT_PACKAGES } from '../clientPackageCsv'
-import { isValidPhoneNumber, PHONE_NUMBER_ERROR } from '../phone'
+import { validContacts, CONTACTS_ERROR } from '../parcelContacts'
 import {
   ClientPackageDialog,
   emptyClientPackage,
@@ -152,8 +153,8 @@ export function ClientDeliveryRequestForm({
       setError('Confirmez le point de retrait sur la carte.')
       return
     }
-    if (pickupDetails.pickupContact.trim() && !isValidPhoneNumber(pickupDetails.pickupContact)) {
-      setError(PHONE_NUMBER_ERROR)
+    if (pickupDetails.pickupContact.trim() && !validContacts(pickupDetails.pickupContact)) {
+      setError(CONTACTS_ERROR)
       return
     }
     if (packages.length === 0) {
@@ -169,8 +170,8 @@ export function ClientDeliveryRequestForm({
       setError(`Vérifiez le lieu et le tarif des ${packagesToCorrect} colis à corriger avant d’envoyer la demande.`)
       return
     }
-    if (packages.some((item) => !isValidPhoneNumber(item.contact))) {
-      setError(PHONE_NUMBER_ERROR)
+    if (packages.some((item) => !validContacts(item.contact))) {
+      setError(CONTACTS_ERROR)
       return
     }
 
@@ -318,7 +319,7 @@ export function ClientDeliveryRequestForm({
                 {packages.map((item, index) => (
                   <article className={`client-package-row${!locationConfirmed(item.destination) || packageDeliveryFee(item) === undefined ? ' client-package-row--needs-review' : ''}`} role="listitem" key={item.localId}>
                     <div className="client-package-row__index">{index + 1}</div>
-                    <div className="client-package-row__recipient"><strong>{item.recipientName}</strong><small>{item.contact}</small></div>
+                    <div className="client-package-row__recipient"><strong>{item.recipientName}</strong>{item.packageContent && <small>{item.packageContent}</small>}<small><ContactLinks value={item.contact} /></small></div>
                     <div className="client-package-row__destination"><strong>{item.destination.label || item.destination.destinationQuery}</strong>{item.importResolvedPlace && <small title={item.importResolvedPlace}>Lieu retenu : {item.importResolvedPlace.split(',').map((part) => part.trim()).filter(Boolean).slice(0, 2).join(', ')}</small>}<small>{item.manualDeliveryFeeAriary !== undefined ? 'Tarif convenu' : item.pricingQuote ? `Zone ${item.pricingQuote.pricingZoneName}` : 'Lieu ou tarif à confirmer'}{item.faritra ? ' · Faritra' : ''}</small>{item.importWarning && <small className="client-package-row__warning">{item.importWarning}</small>}</div>
                     <div className="client-package-row__amount"><strong>{formatAriary(Number(item.amountToCollectAriary))}</strong><small>{packageDeliveryFee(item) !== undefined ? `dont ${formatAriary(packageDeliveryFee(item)!)} de livraison · à encaisser` : 'À encaisser'}{item.mobileMoneyPaid ? ' · Mobile Money signalé' : ''}</small></div>
                     <div className="client-package-row__tags">

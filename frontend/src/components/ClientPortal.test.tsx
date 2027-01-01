@@ -165,7 +165,7 @@ describe('ClientPortal', () => {
     expect(screen.getByRole('button', { name: 'Reprogrammer' })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Modifier' }))
     expect(await screen.findByRole('dialog', { name: 'Modifier le colis' })).toBeInTheDocument()
-    expect(screen.getByLabelText('Contact client')).toHaveValue('0320000000')
+    expect(screen.getByLabelText('Contact client')).toHaveValue('032 00 000 00')
   })
 
   it('déplace vers un nouveau retrait sans changer la date ni les autres colis', async () => {
@@ -181,7 +181,7 @@ describe('ClientPortal', () => {
     expect(within(dialog).getByRole('alert')).toHaveTextContent('Confirmez le nouveau point de retrait')
     expect(fetchMock).toHaveBeenCalledTimes(1)
     expect(screen.getByLabelText(/Heure de récupération/)).toHaveValue('08:30')
-    expect(screen.getByLabelText(/Numéro à appeler au retrait/)).toHaveValue('0381415216')
+    expect(screen.getByLabelText(/Numéro à appeler au retrait/)).toHaveValue('038 14 152 16')
     fireEvent.change(screen.getByLabelText(/Note de récupération/), { target: { value: 'Passer à gauche' } })
     fireEvent.change(screen.getByLabelText('Libellé du retrait'), { target: { value: 'Annexe' } })
     fireEvent.click(screen.getByRole('button', { name: 'Choisir Point de retrait' }))

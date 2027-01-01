@@ -12,7 +12,8 @@ Le retrait et la date sont communs à la demande et se renseignent dans le formu
 | `destination_label` | Repère court affiché dans les listes et rapports. Si vide, le début du lieu recherché est utilisé. |
 | `destination_query` | Lieu textuel à rechercher, par exemple `Ankorondrano, Antananarivo`. Obligatoire sans coordonnées. |
 | `latitude`, `longitude` | Coordonnées facultatives, à renseigner ensemble. Prioritaires sur la recherche textuelle. |
-| `contact` | Contact du destinataire, obligatoire, conservé comme texte pour garder les zéros initiaux et le `+261`. |
+| `contact` | Au moins un numéro, au format texte. Séparer les numéros par une barre verticale (ex. `0340000000\|0320000001`), principal en premier. Espaces et préfixe +261 acceptés. Pas de doublon. |
+| `package_content` | Contenu facultatif, 1 000 caractères maximum, par exemple « 2 robes ». |
 | `amount_to_collect_ariary` | Montant entier positif ou nul à récupérer, frais de livraison inclus. Obligatoire, même s’il vaut 0. |
 | `faritra` | `oui`/`non`, `true`/`false` ou `1`/`0`. Vide = non. |
 | `mobile_money_paid` | Même format de booléen. Information uniquement. Vide = non. |

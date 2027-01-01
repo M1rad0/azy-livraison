@@ -1,3 +1,4 @@
+import { ContactLinks } from '../ParcelContacts'
 import { useEffect, useId, useMemo, useRef, useState, type DragEvent } from 'react'
 import { ArrowDown, ArrowUp, Check, Clock3, GripVertical, List, LoaderCircle, Map as MapIcon, Save, SlidersHorizontal, Trash2, Undo2, WandSparkles, X } from 'lucide-react'
 import type { CourierWorkType, DispatchPlan } from '../../api/admin'
@@ -298,7 +299,7 @@ export function ManualDispatchWorkspace({ accessToken, draft, onDraftChange, onF
       </button>
       {showDetails && <div className="manual-card__details">{packages.map((p) => <div key={p.packageId}>
         <strong>{p.recipientName}</strong><span>{locationLabel(p.destination)}</span>
-        <small>{p.contact} · {p.effectiveWeightKg} kg{formatOneHourWindow(p.desiredDeliveryTime, p.desiredDeliveryEndTime, undefined, p.deliveryTimePreference) ? ` · ${formatOneHourWindow(p.desiredDeliveryTime, p.desiredDeliveryEndTime, undefined, p.deliveryTimePreference)}` : ''}</small>
+        <small><ContactLinks value={p.contact} /> · {p.effectiveWeightKg} kg{formatOneHourWindow(p.desiredDeliveryTime, p.desiredDeliveryEndTime, undefined, p.deliveryTimePreference) ? ` · ${formatOneHourWindow(p.desiredDeliveryTime, p.desiredDeliveryEndTime, undefined, p.deliveryTimePreference)}` : ''}</small>
         <small>À récupérer : {formatAriary(p.amountToCollectAriary)}</small>
       </div>)}</div>}
       <div className="manual-card__actions">

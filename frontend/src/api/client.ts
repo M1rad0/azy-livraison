@@ -142,6 +142,7 @@ export interface DeliveryPackageRecord {
   amountToCollectAriary: number
   mobileMoneyPaid: boolean
   collectDeliveryFeeFromSeller?: boolean
+  packageContent?: string | null
   deliveryComment?: string | null
   desiredDeliveryTime?: string | null
   desiredDeliveryEndTime?: string | null
@@ -258,6 +259,7 @@ export interface CreateDeliveryPackageInput {
   amountToCollectAriary: number
   mobileMoneyPaid: boolean
   collectDeliveryFeeFromSeller?: boolean
+  packageContent?: string
   deliveryComment?: string
   /** Administrator-only agreed fee; omitted for client requests. */
   manualDeliveryFeeAriary?: number

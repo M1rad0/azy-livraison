@@ -1,3 +1,4 @@
+import { ContactLinks } from '../ParcelContacts'
 import { useCallback, useId, useState } from 'react'
 import { Bike, CalendarClock, CheckCircle2, Clock3, History, MapPin, PackageCheck, RefreshCw, Search } from 'lucide-react'
 import { listPendingReturns, listReturnHistory, markReturnCompleted, type DatedOperationPackage } from '../../api/admin'
@@ -129,14 +130,14 @@ export function AdminReturnsPanel({ accessToken }: { accessToken: string }) {
                     <small>{formatDate(item.serviceDate)}{parcel.requestKind === 'EXPRESS' ? ' · Express' : ''}</small>
                     <strong>{parcel.recipientName}</strong>
                     <em>{dispatchPlaceText(parcel.destination)}</em>
-                    <em>{parcel.contact}</em>
+                    <em><ContactLinks value={parcel.contact} /></em>
                   </div>
                 </div>
                 <div>
                   <small><MapPin aria-hidden="true" />Retour au vendeur</small>
                   <strong>{parcel.ownerDisplayName}</strong>
                   <em>{dispatchPlaceText(parcel.pickup)}</em>
-                  {contact && <em>{contact}</em>}
+                  {contact && <em><ContactLinks value={contact} /></em>}
                 </div>
                 <div>
                   <small><Bike aria-hidden="true" />Livreur</small>

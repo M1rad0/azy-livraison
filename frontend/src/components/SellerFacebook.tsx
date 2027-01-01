@@ -18,7 +18,7 @@ export function SellerFacebook({ seller, showLinkOnly = false }: { seller: Faceb
 
 export function FacebookFields({ value, change }: { value: Facebook; change: (patch: Facebook) => void }) {
   return <>
-    <label className="client-field"><span>Nom Facebook (facultatif)</span>
+    <label className="client-field"><span>Nom de la page Facebook (facultatif)</span>
       <input maxLength={150} value={value.facebookName ?? ''} onChange={event => change({ facebookName: event.target.value })} />
     </label>
     <label className="client-field"><span>Page Facebook (facultatif)</span>

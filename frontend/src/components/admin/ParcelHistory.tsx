@@ -1,3 +1,4 @@
+import { ContactLinks } from '../ParcelContacts'
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import { ChevronDown, Package, PackageSearch, Search, Zap } from 'lucide-react'
 import { parcelHistory, type ParcelHistoryFilters } from '../../api/admin'
@@ -98,8 +99,8 @@ export function ParcelHistory({ accessToken }: { accessToken: string }) {
             </span>
             <strong>{formatDate(p.serviceDate)}</strong>
           </span>
-          <span><small>Retrait · {p.seller}</small><strong>{p.pickup}</strong>{p.pickupTime?.slice(0, 5)} {p.pickupContact}</span>
-          <span><small>Livraison · {p.recipient}</small><strong>{p.destination}</strong>{p.contact}</span>
+          <span><small>Retrait · {p.seller}</small><strong>{p.pickup}</strong>{p.pickupTime?.slice(0, 5)} <ContactLinks value={p.pickupContact} /></span>
+          <span><small>Livraison · {p.recipient}</small><strong>{p.destination}</strong><ContactLinks value={p.contact} /></span>
           <span>
             <span className={`admin-outcome-chip is-${p.status.toLowerCase()}`}>{labels[p.status] ?? p.status}</span>
             {p.courier}
@@ -108,7 +109,7 @@ export function ParcelHistory({ accessToken }: { accessToken: string }) {
         <div>
           <span><small>Création</small>{dateTime.format(new Date(p.createdAt))}<small>Référence</small>{p.id}</span>
           <span><small>Récupération</small>{p.pickupAddress || p.pickup}{p.pickupNote && <strong>{p.pickupNote}</strong>}</span>
-          <span><small>Destination</small>{p.destinationAddress || p.destination}{p.comment && <strong>{p.comment}</strong>}</span>
+          <span><small>Destination</small>{p.destinationAddress || p.destination}{p.packageContent && <strong>Contenu : {p.packageContent}</strong>}{p.comment && <strong>{p.comment}</strong>}</span>
           <span><small>Montant prévu</small>{formatAriary(p.amount)}</span>
         </div>
       </details>)}

@@ -4,7 +4,7 @@ import { ArrowRightLeft, LoaderCircle, MapPin, PackagePlus, X } from 'lucide-rea
 import { addAdminDeliveryPackage, listAdminPackageMoveTargets, moveAdminDeliveryPackage, quoteAdminDeliveryPrice, type DeliveryRequest } from '../api/admin'
 import { addDeliveryPackage, listPackageMoveTargets, moveDeliveryPackage, type DeliveryRequestRecord } from '../api/client'
 import type { Location } from '../api/csvImports'
-import { isValidPhoneNumber, PHONE_NUMBER_ERROR } from '../phone'
+import { validContacts, CONTACTS_ERROR } from '../parcelContacts'
 import { formatDate } from './admin/adminHelpers'
 import { Button } from './Button'
 import { ClientPackageDialog, emptyClientPackage } from './ClientPackageDialog'
@@ -103,7 +103,7 @@ function MovePackageDialog({ context: { request }, item, accessToken, administra
   async function move() {
     if (saving || (!create && !existing)) return
     if (create && !locationConfirmed(pickup)) { setError('Confirmez le nouveau point de retrait sur la carte.'); return }
-    if (create && details.pickupContact.trim() && !isValidPhoneNumber(details.pickupContact)) { setError(PHONE_NUMBER_ERROR); return }
+    if (create && details.pickupContact.trim() && !validContacts(details.pickupContact)) { setError(CONTACTS_ERROR); return }
     setSaving(true)
     setError(undefined)
     try {

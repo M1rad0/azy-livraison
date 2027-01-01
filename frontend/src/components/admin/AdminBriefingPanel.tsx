@@ -1,3 +1,4 @@
+import { ContactLinks } from '../ParcelContacts'
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowRight, ArrowRightLeft, Banknote, Bike, CalendarDays, Check, ChevronLeft, ChevronRight, Copy, List, LoaderCircle, MapPin, MessageSquareText, PackageCheck, Phone, RefreshCw, TriangleAlert, Warehouse, X } from 'lucide-react'
@@ -40,8 +41,9 @@ function PackageList({ packages, financial = false }: { packages: ManualPackage[
       return <li key={item.packageId}>
         <span className="briefing-order">{index + 1}</span>
         <div className="briefing-package-info"><strong>{item.recipientName}</strong><span>{place.title}</span>{place.address && <small>{place.address}</small>}<small>{item.serviceClientName}{item.faritra ? ' · Faritra' : ''}</small>
-          {financial && <div className="briefing-package-contact">{item.contact && <span><Phone aria-hidden="true" />{item.contact}</span>}{window && <span>{window}</span>}</div>}
+          {financial && <div className="briefing-package-contact">{item.contact && <span><Phone aria-hidden="true" /><ContactLinks value={item.contact} /></span>}{window && <span>{window}</span>}</div>}
           {financial && item.heldByCourierId && <small>Colis déjà chez un livreur — à ramener pour la tournée.</small>}
+          {item.packageContent && <small>Contenu : {item.packageContent}</small>}
           {financial && item.deliveryComment && <small>Commentaire : {item.deliveryComment}</small>}
         </div>
         {financial && <div className="briefing-package-amount"><strong>{formatAriary(item.amountToCollectAriary)}</strong><small>À encaisser</small>{item.mobileMoneyPaid && <small>Mobile Money signalé</small>}</div>}
@@ -58,7 +60,7 @@ function PickupList({ pickups }: { pickups: BriefingPickup[] }) {
       <small>{clients.join(' · ')} · {packages.length} colis</small>
       {[...new Map(packages.map((item) => [`${item.deliveryRequestId}:${item.ownerAccountId}`, item])).values()].map((item) =>
         (item.pickupTime || item.pickupContact || item.pickupNote) && <small key={`${item.deliveryRequestId}:${item.ownerAccountId}`}>
-          {[clients.length > 1 ? item.serviceClientName : '', item.pickupTime ? `Heure indicative : ${item.pickupTime.slice(0, 5)}` : '', item.pickupContact ? `Contact : ${item.pickupContact}` : '', item.pickupNote].filter(Boolean).join(' · ')}
+          {[clients.length > 1 ? item.serviceClientName : '', item.pickupTime ? `Heure indicative : ${item.pickupTime.slice(0, 5)}` : '', item.pickupNote].filter(Boolean).join(' · ')} {item.pickupContact && <>Contact : <ContactLinks value={item.pickupContact} /></>}
         </small>)}
       {packages.some((item) => item.collectDeliveryFeeFromSeller) && <small>Frais de livraison à récupérer chez le vendeur : {packages.filter((item) => item.collectDeliveryFeeFromSeller).map((item) => item.destination?.label?.trim() || 'Lieu non renseigné').join(' · ')}</small>}
       <details><summary>Voir les colis à récupérer</summary><ul>{packages.map((item) => <li key={item.packageId}>{item.recipientName} — {dispatchPlaceText(item.destination)}</li>)}</ul></details>

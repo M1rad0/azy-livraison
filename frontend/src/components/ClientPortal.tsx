@@ -1,3 +1,4 @@
+import { ContactLinks } from './ParcelContacts'
 import { FacebookFields } from './SellerFacebook'
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import {
@@ -151,7 +152,7 @@ function RequestHistory({
             <div className="client-history-card__details">
               <div className="client-history-pickup">
                 <MapPin aria-hidden="true" />
-                <div><small>Point de retrait</small><strong>{request.pickup.label}</strong><span>{request.pickup.query}</span></div>
+                <div><small>Point de retrait</small><strong>{request.pickup.label}</strong><span>{request.pickup.query}</span><ContactLinks value={request.pickupContact} /></div>
                 {canManage && <Button variant="secondary" size="small" onClick={() => onRequestAction({ request })}>
                   <PackagePlus aria-hidden="true" />Ajouter un colis
                 </Button>}
@@ -178,7 +179,7 @@ function RequestHistory({
                   return (
                   <article role="listitem" key={item.id}>
                     <span className="client-history-packages__number">{item.sequenceNumber}</span>
-                    <div><strong>{item.recipientName}</strong><small>{item.contact}</small></div>
+                    <div><strong>{item.recipientName}</strong>{item.packageContent && <small>{item.packageContent}</small>}<small><ContactLinks value={item.contact} /></small></div>
                     <div><strong>{item.destination.label}</strong><small>{item.pricingZoneName ? `Zone ${item.pricingZoneName}` : 'Tarif non disponible'}{item.faritra ? ' · Faritra' : ''}{formatOneHourWindow(item.desiredDeliveryTime, item.desiredDeliveryEndTime, item.desiredDeliveryEndsNextDay, item.deliveryTimePreference) ? ` · ${formatOneHourWindow(item.desiredDeliveryTime, item.desiredDeliveryEndTime, item.desiredDeliveryEndsNextDay, item.deliveryTimePreference)}` : ''}</small></div>
                     <div><strong>{formatAriary(finalAmount)}</strong><small>{item.finalOutcome ? `frais facturés ${formatAriary(finalFee)}` : item.finalDeliveryFeeAriary != null || item.deliveryFeeAriary != null ? `dont ${formatAriary(applicableFee)} de livraison · à encaisser` : 'À encaisser'}{item.mobileMoneyPaid ? ' · Mobile Money signalé' : ''}</small></div>
                     <div className="client-history-packages__state">

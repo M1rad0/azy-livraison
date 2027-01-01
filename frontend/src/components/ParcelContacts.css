@@ -1,0 +1,11 @@
+.parcel-contacts.client-field { margin-top: 0; }
+.parcel-contact-link { display: inline-block; white-space: nowrap; color: var(--forest); font-weight: 650; text-decoration: underline; text-decoration-color: #b8c6d2; text-underline-offset: .18em; }
+.parcel-contact-link + .parcel-contact-link { margin-inline-start: .45rem; }
+.parcel-contact-link:hover { color: #a84409; }
+.parcel-contacts__row { display: flex; align-items: center; gap: .25rem; }
+.parcel-contacts svg { width: .9rem; height: .9rem; }
+.parcel-contacts button, .parcel-contacts__row > span { display: inline-flex; justify-content: center; align-items: center; gap: .25rem; border: 0; padding: .45rem; color: var(--forest); border-radius: .55rem; background: var(--navy-soft); }
+.parcel-contacts button:not(:disabled) { cursor: pointer; }
+.parcel-contacts button:hover:not(:disabled), .parcel-contacts__row > span { background: var(--orange-soft); color: #a84409; }
+.parcel-contacts button:disabled { opacity: .55; }
+.parcel-contacts .parcel-contacts__add { justify-self: start; font-size: .68rem; font-weight: 680; }

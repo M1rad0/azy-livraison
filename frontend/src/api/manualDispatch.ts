@@ -35,6 +35,7 @@ export interface ManualPackage {
   finalOutcome?: DeliveryPackageOutcome | null
   mobileMoneyPaid: boolean
   collectDeliveryFeeFromSeller?: boolean
+  packageContent?: string | null
   deliveryComment?: string | null
   effectiveWeightKg: number
   desiredDeliveryTime?: string
@@ -54,6 +55,7 @@ export interface ManualPendingReturn {
   destination: ConfirmedLocation
   recipientName: string
   contact: string
+  packageContent?: string | null
   deliveryComment?: string | null
 }
 export interface ManualCollection { pickupId: string; courierId: string; order: number }

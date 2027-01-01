@@ -91,7 +91,7 @@ describe('Briefing dispatch views and text', () => {
     draft.packages = draft.packages.map((item) => ({ ...item, pickupTime: '07:45:00', pickupContact: '0381415216',
       pickupNote: 'Entrée côté cour.', deliveryComment: 'Appeler avant de sonner.' }))
     render(<DispatchBriefingView draft={draft} />)
-    expect(screen.getByRole('region', { name: 'Récupérations' })).toHaveTextContent('Heure indicative : 07:45 · Contact : 0381415216 · Entrée côté cour.')
+    expect(screen.getByRole('region', { name: 'Récupérations' })).toHaveTextContent('Heure indicative : 07:45 · Entrée côté cour. Contact : 038 14 152 16')
     expect(screen.getByRole('region', { name: 'Colis à livrer' })).toHaveTextContent('Commentaire : Appeler avant de sonner.')
   })
 

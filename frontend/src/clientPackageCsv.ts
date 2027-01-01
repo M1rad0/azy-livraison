@@ -9,16 +9,16 @@ import {
 import { searchAddress } from './api/geocoding'
 import { packageWindowInput, type ClientPackageDraft } from './components/ClientPackageDialog'
 import { endOfOneHourWindow } from './deliveryWindows'
-import { isValidPhoneNumber, normalizePhoneNumber, PHONE_NUMBER_ERROR } from './phone'
+import { validContacts, normalizeContacts, CONTACTS_ERROR } from './parcelContacts'
 
 export const CLIENT_PACKAGE_CSV_COLUMNS = [
   'recipient_name', 'destination_label', 'destination_query', 'latitude', 'longitude',
   'contact', 'amount_to_collect_ariary', 'faritra', 'mobile_money_paid', 'weight_kg',
   'desired_delivery_time', 'desired_delivery_end_time', 'delivery_time_preference',
-  'collect_delivery_fee_from_seller',
+  'collect_delivery_fee_from_seller', 'package_content',
 ] as const
 
-export const CLIENT_PACKAGE_CSV_TEMPLATE = `${CLIENT_PACKAGE_CSV_COLUMNS.join(';')}\nMiora;Bureau Ankorondrano;Ankorondrano, Antananarivo;;;0340000000;25000;non;non;1,5;14:00;15:30;CUSTOM;non\nRakoto;Boutique Analakely;;-18.9089;47.5212;0320000000;15000;non;oui;;;;NONE;oui\n`
+export const CLIENT_PACKAGE_CSV_TEMPLATE = `${CLIENT_PACKAGE_CSV_COLUMNS.join(';')}\nMiora;Bureau Ankorondrano;Ankorondrano, Antananarivo;;;0340000000;25000;non;non;1,5;14:00;15:30;CUSTOM;non;2 robes\nRakoto;Boutique Analakely;;-18.9089;47.5212;0320000000;15000;non;oui;;;;NONE;oui;\n`
 export const MAX_CLIENT_PACKAGES = 500
 export const MAX_CLIENT_PACKAGE_CSV_BYTES = 10 * 1024 * 1024
 
@@ -147,9 +147,10 @@ export function parseClientPackageCsv(content: string, requestKind: DeliveryRequ
       error(name, 'Utilisez oui/non, true/false ou 1/0.')
       return false
     }
+    const packageContent = text('package_content', 1000) || undefined
     const recipientName = text('recipient_name', 200, true)
-    const contact = normalizePhoneNumber(text('contact', 100, true))
-    if (contact && !isValidPhoneNumber(contact)) error('contact', PHONE_NUMBER_ERROR)
+    const contact = normalizeContacts(text('contact', 1000, true))
+    if (contact && !validContacts(contact)) error('contact', CONTACTS_ERROR)
     const destinationQuery = text('destination_query', 500)
     const destinationLabel = text('destination_label', 200) || destinationQuery.split(',')[0].slice(0, 200)
     const latitude = numeric('latitude')
@@ -192,7 +193,7 @@ export function parseClientPackageCsv(content: string, requestKind: DeliveryRequ
     return {
       line: row.line,
       value: {
-        recipientName,
+        recipientName, packageContent,
         contact,
         destination: {
           label: destinationLabel || recipientName,
