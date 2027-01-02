@@ -63,6 +63,8 @@ import org.mockito.ArgumentCaptor;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import com.azylivraison.dispatch.service.DispatchCollectionGuard;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.HttpHeaders;
@@ -82,6 +84,9 @@ import tools.jackson.databind.ObjectMapper;
 @ActiveProfiles("test")
 @Transactional
 class DispatchApiIntegrationTest {
+
+    @MockitoSpyBean
+    private DispatchCollectionGuard dispatchCollections;
 
     private static final UUID ADMIN_ID = UUID.fromString("20000000-0000-0000-0000-000000000001");
     private static final UUID CLIENT_ID = UUID.fromString("20000000-0000-0000-0000-000000000002");
@@ -111,6 +116,8 @@ class DispatchApiIntegrationTest {
 
     @BeforeEach
     void prepareQueue() {
+        // Most scenarios replay the legacy solver and pickup-based editor.
+        org.mockito.Mockito.doNothing().when(dispatchCollections).requireReady(DEPARTURE.toLocalDate());
         reset(optimizationFacade, routingProvider);
         when(routingProvider.name()).thenReturn("TEST");
         insertAccount(ADMIN_ID, "dispatch-admin", "Administrateur", "ADMIN");
@@ -446,19 +453,27 @@ class DispatchApiIntegrationTest {
     }
 
     @Test
-    void cancellingAManualDispatchLetsClientAndAdminSubmitNewRequestsForThatDateWithinQuota() throws Exception {
-        jdbcTemplate.update("UPDATE delivery_request SET requested_date = '2099-08-24' WHERE id = ?", REQUEST_ID);
+    void cancellingDispatchRequiresExplicitReopeningBeforeNewRequestsWithinQuota() throws Exception {
+        String today = java.time.LocalDate.now(java.time.ZoneId.of("Indian/Antananarivo")).toString();
+        jdbcTemplate.update("UPDATE delivery_package SET held_by_courier_id = ? WHERE id = ?", COURIER_ID, PACKAGE_ID);
+        String period = "/api/admin/delivery-packages/collections/period";
+        jdbcTemplate.update("UPDATE delivery_request SET requested_date = ? WHERE id = ?", java.time.LocalDate.parse(today), REQUEST_ID);
+        mockMvc.perform(put(period).with(admin())
+                        .contentType(MediaType.APPLICATION_JSON).content("""
+                                {"date":"%s","revision":0,"closed":true,"remaining":[]}
+                                """.formatted(today)))
+                .andExpect(status().isNoContent());
         jdbcTemplate.update("UPDATE operational_settings SET daily_package_limit = 3 WHERE id = 1");
         String request = """
-                {"requestedDate":"2099-08-24",
+                {"requestedDate":"%s",
                  "pickup":{"label":"Boutique","latitude":-18.9089,"longitude":47.5212},
                  "packages":[{"recipientName":"Soa","faritra":false,
                    "destination":{"label":"Analakely","latitude":-18.9096,"longitude":47.5236},
                    "contact":"0341111111","amountToCollectAriary":25000,"mobileMoneyPaid":false}]}
-                """;
-        ManualDispatchDraft draft = manualDraft("closed-before-cancellation", List.of(COURIER_ID), "2099-08-24");
+                """.formatted(today);
+        ManualDispatchDraft draft = manualDraft("closed-before-cancellation", List.of(COURIER_ID), today);
         ManualDispatchDraft saved = saveManual(draft,
-                List.of(new ManualDispatchDraft.Collection(draft.pickups().getFirst().id(), COURIER_ID, 0)),
+                List.of(),
                 List.of(new ManualDispatchDraft.Delivery(PACKAGE_ID, COURIER_ID, 0)));
         var finalized = mockMvc.perform(post("/api/admin/manual-dispatch-drafts/{id}/finalize", saved.id())
                         .with(admin()).contentType(MediaType.APPLICATION_JSON).content("{\"expectedVersion\":1}"))
@@ -474,6 +489,14 @@ class DispatchApiIntegrationTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.plan.status").value("CANCELLED"));
         mockMvc.perform(post("/api/client/delivery-requests").with(client())
                         .contentType(MediaType.APPLICATION_JSON).content(request))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("DELIVERY_DATE_CLOSED"));
+        mockMvc.perform(put(period).with(admin())
+                        .contentType(MediaType.APPLICATION_JSON).content("""
+                                {"date":"%s","revision":1,"closed":false,"remaining":[]}
+                                """.formatted(today)))
+                .andExpect(status().isNoContent());
+        mockMvc.perform(post("/api/client/delivery-requests").with(client())
+                        .contentType(MediaType.APPLICATION_JSON).content(request))
                 .andExpect(status().isCreated());
         mockMvc.perform(post("/api/admin/clients/{id}/delivery-requests", CLIENT_ID).with(admin())
                         .contentType(MediaType.APPLICATION_JSON).content(request))
@@ -481,7 +504,23 @@ class DispatchApiIntegrationTest {
         mockMvc.perform(post("/api/client/delivery-requests").with(client())
                         .contentType(MediaType.APPLICATION_JSON).content(request))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("DAILY_CAPACITY_EXCEEDED"));
-        ManualDispatchDraft next = manualDraft("after-cancellation", List.of(COURIER_ID), "2099-08-24");
+        var items = jdbcTemplate.query("""
+                SELECT p.id, p.version FROM delivery_package p JOIN delivery_request r ON r.id = p.delivery_request_id
+                WHERE r.requested_date = ? AND p.held_by_courier_id IS NULL
+                """, (rs, i) -> Map.of("packageId", rs.getString("id"), "version", rs.getLong("version")),
+                java.time.LocalDate.parse(today));
+        assertEquals(2, items.size());
+        mockMvc.perform(post("/api/admin/delivery-packages/collections").with(admin())
+                        .contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsString(
+                                Map.of("date", today, "action", "COLLECT", "courierId", COURIER_ID, "items", items))))
+                .andExpect(status().isNoContent());
+        mockMvc.perform(put(period).with(admin()).contentType(MediaType.APPLICATION_JSON).content("""
+                        {"date":"%s","revision":2,"closed":true,"remaining":[]}
+                        """.formatted(today)))
+                .andExpect(status().isNoContent());
+        ManualDispatchDraft next = manualDraft("after-cancellation", List.of(COURIER_ID), today);
+        assertTrue(next.pickups().isEmpty());
+        assertEquals(List.of(0, 1, 2), next.deliveries().stream().map(ManualDispatchDraft.Delivery::order).toList());
         assertEquals(3, next.packages().size());
         assertTrue(next.packages().stream().anyMatch(parcel -> PACKAGE_ID.equals(parcel.packageId())));
     }
@@ -1259,7 +1298,24 @@ class DispatchApiIntegrationTest {
                 UPDATE delivery_package SET collected_at = CURRENT_TIMESTAMP, collected_by_courier_id = ?,
                     held_by_courier_id = ?, delivery_fee_ariary = 6500, final_delivery_fee_ariary = 6500 WHERE id = ?
                 """, COURIER_ID, COURIER_ID, PACKAGE_ID);
+        org.mockito.Mockito.doCallRealMethod().when(dispatchCollections).requireReady(DEPARTURE.toLocalDate());
+        String body = objectMapper.writeValueAsString(Map.of("serviceDate", DEPARTURE.toLocalDate(),
+                "courierIds", List.of(COURIER_ID, receiver)));
+        for (String endpoint : List.of("manual-dispatch-drafts", "dispatch-plans")) {
+            mockMvc.perform(post("/api/admin/" + endpoint).with(admin())
+                            .header("Idempotency-Key", "before-close-" + endpoint)
+                            .contentType(MediaType.APPLICATION_JSON).content(body))
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.message").value("Terminez les récupérations de cette journée avant le dispatch."));
+        }
+        jdbcTemplate.update("""
+                INSERT INTO delivery_collection_period_event(service_date, revision, closed, actor_account_id, recorded_at)
+                VALUES (?, 1, TRUE, ?, CURRENT_TIMESTAMP)
+                """, DEPARTURE.toLocalDate(), ADMIN_ID);
         ManualDispatchDraft draft = manualDraft("held-parcel-transfer", List.of(COURIER_ID, receiver));
+        assertEquals(ManualDispatchDraft.Step.DELIVERY, draft.step());
+        assertEquals(List.of(new ManualDispatchDraft.Delivery(PACKAGE_ID, COURIER_ID, 0)), draft.deliveries());
+        assertEquals(draft.id(), manualDraft("held-parcel-transfer", List.of(COURIER_ID, receiver)).id());
         assertTrue(draft.pickups().isEmpty());
         assertEquals(COURIER_ID, draft.packages().getFirst().heldByCourierId());
         assertEquals(6500L, draft.packages().getFirst().finalDeliveryFeeAriary());
@@ -1357,6 +1413,10 @@ class DispatchApiIntegrationTest {
         UUID successor = UUID.fromString(objectMapper.readTree(rescheduled.getResponse().getContentAsString()).path("packages").get(0).path("id").asText());
         assertEquals(COURIER_ID, jdbcTemplate.queryForObject("SELECT held_by_courier_id FROM delivery_package WHERE id = ?", UUID.class, successor));
         assertEquals(PACKAGE_ID, jdbcTemplate.queryForObject("SELECT carried_forward_from_package_id FROM delivery_package WHERE id = ?", UUID.class, successor));
+        jdbcTemplate.update("""
+                INSERT INTO delivery_collection_period_event(service_date, revision, closed, actor_account_id, recorded_at)
+                VALUES ('2099-08-27', 1, TRUE, ?, CURRENT_TIMESTAMP)
+                """, ADMIN_ID);
         MvcResult prepared = mockMvc.perform(post("/api/admin/manual-dispatch-drafts").with(admin())
                         .header("Idempotency-Key", "custody-preserved-after-date-change").contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(Map.of("serviceDate", "2099-08-27", "courierIds", List.of(COURIER_ID)))))

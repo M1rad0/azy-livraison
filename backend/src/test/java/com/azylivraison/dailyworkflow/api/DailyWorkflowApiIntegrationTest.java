@@ -18,6 +18,8 @@ import com.azylivraison.reporting.service.DailyReportService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import com.azylivraison.dispatch.service.DispatchCollectionGuard;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
@@ -36,6 +38,9 @@ import tools.jackson.databind.ObjectMapper;
 @ActiveProfiles("test")
 @Transactional
 class DailyWorkflowApiIntegrationTest {
+
+    @MockitoSpyBean
+    private DispatchCollectionGuard dispatchCollections;
 
     private static final UUID CLIENT_ID = UUID.fromString("20000000-0000-0000-0000-000000000001");
     private static final UUID OTHER_CLIENT_ID = UUID.fromString("20000000-0000-0000-0000-000000000002");
@@ -1098,6 +1103,8 @@ class DailyWorkflowApiIntegrationTest {
         var original = jdbcTemplate.queryForMap("SELECT * FROM delivery_package WHERE id = ?", source);
         JsonNode target = createRequest(CLIENT_ID, date, 1);
         UUID ordinary = packageId(target, 0);
+        // Recreate a pre-collection draft to exercise backwards compatibility.
+        org.mockito.Mockito.doNothing().when(dispatchCollections).requireReady(date);
         mockMvc.perform(post("/api/admin/manual-dispatch-drafts").with(admin())
                         .header("Idempotency-Key", "move-held-parcel").contentType(MediaType.APPLICATION_JSON).content("""
                                 {"serviceDate":"%s","courierIds":["%s"],
