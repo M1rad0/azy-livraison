@@ -1,4 +1,4 @@
-import { PackageSearch } from 'lucide-react'
+import { PackageOpen, PackageSearch } from 'lucide-react'
 import {
   BadgeDollarSign,
   Banknote,
@@ -69,6 +69,7 @@ const NAVIGATION: Record<AccountRole, PortalNavigationItem[]> = {
     { id: 'queue', label: 'Livraisons', detail: 'File globale', icon: Boxes },
     { id: 'parcel-history', label: 'Historique colis', detail: 'Toutes les dates', icon: PackageSearch },
     { id: 'express', label: 'Express', detail: 'Traitement immédiat', icon: Zap },
+    { id: 'collections', label: 'Récupérations', detail: 'Retraits et inventaire', icon: PackageOpen },
     { id: 'dispatch', label: 'Dispatch', detail: 'Préparer la journée', icon: Sparkles },
     { id: 'payouts', label: 'Versements', detail: 'Préparer les versements', icon: Banknote },
     { id: 'briefing', label: 'Briefing', detail: 'Consignes des livreurs', icon: MessageSquareText },

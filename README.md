@@ -160,7 +160,18 @@ Dans **Historique des colis**, déplier un colis puis choisir **Voir la chronolo
 
 L’API admin `POST /api/admin/delivery-packages/collections` valide une récupération par lot avant le dispatch des demandes normales. Envoyer `date` (journée à Antananarivo), `action` (`COLLECT`, `CORRECT` ou `UNDO`) et `items` (1 à 500 objets avec `packageId` et `version`). Pour collecter ou corriger, préciser `courierId` et éventuellement `collectedAt` (instant ISO avec décalage). Sans heure, la validation utilise l’heure courante et la correction conserve l’heure initiale. Pour annuler, ne fournir ni livreur ni heure. Un conflit invalide tout le lot.
 
-La chronologie admin (`GET /api/admin/delivery-packages/{id}/timeline`) distingue la date effective de la saisie. Le vendeur voit « Récupéré » et ne peut plus modifier ce colis. Le dispatch existant reste disponible sans validation préalable à cette étape.
+La chronologie admin (`GET /api/admin/delivery-packages/{id}/timeline`) distingue la date effective de la saisie. Le vendeur voit « Récupéré » et ne peut plus modifier ce colis.
+
+### Période de récupération
+
+Les vendeurs et les administrateurs peuvent choisir **aujourd’hui** pour une demande normale. Demain reste présélectionné. L’onglet **Récupérations** de l’administration partage sa date avec le dispatch.
+
+1. Dans **À récupérer**, sélectionner une demande entière ou des colis de plusieurs demandes, puis choisir le livreur. L’heure est celle d’Antananarivo. Pour un jour passé, préciser l’heure réelle.
+2. Dans **Par livreur**, consulter les colis détenus, corriger ou annuler une récupération. Les reports déjà chez un livreur ne nécessitent pas un second retrait.
+3. **Terminer les récupérations** bloque les nouvelles demandes normales et les ajouts pour cette date. La confirmation porte sur la liste complète, même avec une recherche active. Elle est refusée si cette liste a changé. Les express ne sont pas concernés.
+4. **Non récupérés** permet de reprogrammer chaque colis manquant sur une date disponible ou de confirmer son annulation. Après fermeture, traiter ces colis avant de passer au dispatch. L’admin peut rouvrir les récupérations tant qu’aucun dispatch ni aucune clôture ne verrouille la journée.
+
+La période est indépendante de la clôture comptable et de l’annulation du dispatch. La migration V40 conserve les ouvertures et fermetures successives avec leur auteur. Le dispatch historique reste compatible avec les journées sans fermeture manuelle.
 
 ### Import de colis dans une demande
 

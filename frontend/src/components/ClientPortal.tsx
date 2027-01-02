@@ -189,7 +189,7 @@ function RequestHistory({
                       {item.finalOutcome === 'RETURN_TO_SENDER' && (
                         <small>{item.returnCompletedAt ? 'Remis à l’expéditeur' : 'Retour en attente'}</small>
                       )}
-                      {!item.collected && (item.canEdit || canCancel) && (
+                      {!item.collected && !item.collectionClosed && (item.canEdit || canCancel) && (
                         <div className="client-history-packages__actions" role="group" aria-label={`Actions pour ${item.recipientName}`}>
                           {item.canEdit && <>
                             <Button variant="secondary" size="small" onClick={() => onAction({ item, ownerAccountId: request.ownerAccountId, requestedDate: request.requestedDate, requestKind: request.requestKind, action: 'EDIT' })}><PencilLine aria-hidden="true" />Modifier</Button>

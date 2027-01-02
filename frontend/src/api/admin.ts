@@ -47,6 +47,7 @@ export interface AdminQueueStats {
 }
 
 export interface DeliveryPackage {
+  collectionClosed?: boolean
   id: string
   sequenceNumber: number
   recipientName: string
@@ -1411,6 +1412,56 @@ export interface HistoricalParcel {
   pickup: string; pickupAddress?: string; pickupTime?: string; pickupContact?: string; pickupNote?: string
   recipient: string; contact: string; destination: string; destinationAddress?: string; comment?: string; packageContent?: string
   courier?: string; status: string; amount: number
+}
+
+export interface CollectionParcel {
+  id: string
+  version: number
+  requestId: string
+  seller: string
+  pickup: string
+  pickupTime?: string | null
+  pickupContact?: string | null
+  pickupNote?: string | null
+  recipient: string
+  destination: string
+  content?: string | null
+  holderId?: string | null
+  holder?: string | null
+  collectedAt?: string | null
+  editable: boolean
+}
+
+export interface CollectionBoard {
+  date: string
+  period: { revision: number; closed: boolean; changedAt?: string; changedBy?: string }
+  locked: boolean
+  parcels: CollectionParcel[]
+}
+
+export type CollectionAction = 'COLLECT' | 'CORRECT' | 'UNDO'
+const collectionPath = 'delivery-packages/collections'
+export function getCollections(date: string, token: string, signal: AbortSignal) {
+  return adminRequest<CollectionBoard>(`${collectionPath}?date=${encodeURIComponent(date)}`, token, { signal })
+}
+
+function collectionItem({ id, version }: CollectionParcel) {
+  return { packageId: id, version }
+}
+
+export function saveCollection(date: string, action: CollectionAction, parcels: CollectionParcel[],
+  courierId: string, time: string, token: string) {
+  return adminRequest<void>(collectionPath, token, jsonRequest('POST', {
+    date, action, items: parcels.map(collectionItem),
+    ...(action !== 'UNDO' && { courierId, collectedAt: time ? new Date(`${date}T${time}:00+03:00`).toISOString() : undefined }),
+  }))
+}
+
+export function toggleCollections(board: CollectionBoard, token: string) {
+  return adminRequest<void>(collectionPath + '/period', token, jsonRequest('PUT', {
+    date: board.date, revision: board.period.revision, closed: !board.period.closed,
+    remaining: board.parcels.filter(p => !p.holderId).map(collectionItem),
+  }))
 }
 
 export interface ParcelTimeline {

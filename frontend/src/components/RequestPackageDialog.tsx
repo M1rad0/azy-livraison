@@ -19,7 +19,7 @@ export type RequestPackageAction = { request: Request; item?: Parcel }
 export function canManageRequestPackages(request: Request, today: string) {
   return request.requestKind === 'NORMAL' && request.requestedDate >= today && request.status === 'PENDING'
     && request.packages.length > 0
-    && request.packages.every((item) => item.status === 'PENDING' && item.canEdit && !item.finalOutcome && !item.dispatchPlanId)
+    && request.packages.every((item) => item.status === 'PENDING' && !item.collectionClosed && item.canEdit && !item.finalOutcome && !item.dispatchPlanId)
 }
 
 function pickupLabel({ pickup }: Request) {

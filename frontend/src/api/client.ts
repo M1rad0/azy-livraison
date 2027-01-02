@@ -150,6 +150,7 @@ export interface DeliveryPackageRecord {
   deliveryTimePreference?: DeliveryTimePreference
   canEdit?: boolean
   collected?: boolean
+  collectionClosed?: boolean
   pricingZoneId?: string | null
   pricingZoneName?: string | null
   deliveryFeeAriary?: number | null

@@ -140,6 +140,17 @@ describe('ClientDeliveryRequestForm', () => {
     })))
   })
 
+  it('autorise une demande normale dès aujourd’hui à Antananarivo', () => {
+    render(<ClientDeliveryRequestForm accessToken="client-token" defaultPickup={defaultPickup}
+      onCreated={vi.fn()} onCancel={vi.fn()} />)
+    const date = screen.getByLabelText('Date souhaitée')
+    const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Indian/Antananarivo',
+      year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
+    expect(date).toHaveAttribute('min', today)
+    fireEvent.change(date, { target: { value: today } })
+    expect(date).toBeValid()
+  })
+
   it('fixe visuellement une demande express à aujourd’hui sans champ de date', () => {
     render(<ClientDeliveryRequestForm
       accessToken="client-token"

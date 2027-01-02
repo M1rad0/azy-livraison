@@ -230,7 +230,7 @@ export function ClientDeliveryRequestForm({
                   <input
                     type="date"
                     value={requestedDate}
-                    min={tomorrow()}
+                    min={today()}
                     onChange={(event) => {
                       setRequestedDate(event.target.value)
                       setCapacityError(undefined)
