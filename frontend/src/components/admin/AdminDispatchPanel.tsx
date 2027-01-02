@@ -19,6 +19,7 @@ import {
   cancelDispatchPlan,
   getDispatchPlan,
   type AdminQueue,
+  type CollectionBoard,
   type Courier,
   type CourierWorkType,
   type DispatchPackageOutcome,
@@ -51,7 +52,8 @@ import {
 interface AdminDispatchPanelProps {
   accessToken: string
   date: string
-  queue?: AdminQueue
+  board?: CollectionBoard
+  onOpenCollections?: () => void
   couriers: Courier[]
   settings?: OperationalSettings
   history: DispatchPlanSummary[]
@@ -264,7 +266,8 @@ function ManualPlanResult({ plan, accessToken, onEdited, onChanged, onOpenPayout
 export function AdminDispatchPanel({
   accessToken,
   date,
-  queue,
+  board,
+  onOpenCollections,
   couriers,
   settings,
   history,
@@ -275,15 +278,28 @@ export function AdminDispatchPanel({
   onOpenPayouts,
 }: AdminDispatchPanelProps) {
   const activeCouriers = couriers.filter((courier) => courier.active)
-  const currentQueue = queue?.date === date ? queue : undefined
+  const inventory = board?.date === date ? board : undefined
   const hasActiveOrCompletedPlan = history.some((plan) => (
     plan.status === 'GENERATING'
     || plan.status === 'READY'
     || plan.status === 'READY_WITH_WARNINGS'
   ))
-  const pendingPackages = useMemo(() => currentQueue?.requests.flatMap((request) => request.packages)
-    .filter((deliveryPackage) => deliveryPackage.status === 'PENDING' && !deliveryPackage.finalOutcome) ?? [], [currentQueue])
-  const [courierIds, setCourierIds] = useState<Set<string>>(new Set())
+  const { holders, missing, count } = useMemo(() => {
+    const holders = new Map<string, number>()
+    let missing = 0
+    let count = 0
+    for (const parcel of inventory?.parcels ?? []) {
+      if (!parcel.editable) continue
+      if (!parcel.holderId) { missing++; continue }
+      holders.set(parcel.holderId, (holders.get(parcel.holderId) ?? 0) + 1)
+      count++
+    }
+    return { holders, missing, count }
+  }, [inventory])
+  const [extraIds, setExtraIds] = useState<Set<string>>(new Set())
+  const courierIds = new Set(activeCouriers.filter(c => holders.has(c.id) || extraIds.has(c.id)).map(c => c.id))
+  const unavailable = [...holders.keys()].some(id => !courierIds.has(id))
+  const ready = inventory?.period.closed && !inventory.locked && !missing && count > 0 && !unavailable
   const [courierWorkTypes, setCourierWorkTypes] = useState<Record<string, CourierWorkType>>({})
   const [deliveryAutomationMode, setDeliveryAutomationMode] = useState<DeliveryAutomationMode>('AUTOMATIC')
   const [overrideHub, setOverrideHub] = useState(false)
@@ -302,7 +318,7 @@ export function AdminDispatchPanel({
   settings?.salariedDeliveryLoadPercent ?? 70, settings?.reliefDeliveryLoadPercent ?? 30)
 
   useEffect(() => {
-    setCourierIds((current) => new Set([...current].filter((id) => activeCouriers.some((courier) => courier.id === id))))
+    setExtraIds((current) => new Set([...current].filter((id) => activeCouriers.some((courier) => courier.id === id))))
   }, [couriers])
 
   useEffect(() => {
@@ -313,6 +329,7 @@ export function AdminDispatchPanel({
     setDraft(undefined)
     setWorkspaceOpen(true)
     setLoadingDraft(true)
+    setExtraIds(new Set())
     setCourierWorkTypes({})
     setDeliveryAutomationMode('AUTOMATIC')
     const controller = new AbortController()
@@ -325,7 +342,7 @@ export function AdminDispatchPanel({
   }, [date, accessToken])
 
   async function create() {
-    if (busy || !currentQueue) {
+    if (busy || !ready) {
       setMessage('Attendez le chargement complet de la date d’activité.')
       return
     }
@@ -393,7 +410,7 @@ export function AdminDispatchPanel({
         <div>
           <p className="admin-eyebrow">Affectations et tournées</p>
           <h2 id="dispatch-title">Préparer le dispatch</h2>
-          <p>Choisissez les livreurs, puis affectez les récupérations et les livraisons. Tous les colis normaux en attente de cette date seront inclus.</p>
+          <p>Les colis sont attribués aux livreurs qui les détiennent. Vous pouvez ajouter des livreurs et prévoir des échanges.</p>
         </div>
         <div className="admin-toolbar">
           <label className="admin-date-field">
@@ -414,14 +431,30 @@ export function AdminDispatchPanel({
       <div className="admin-dispatch-layout">
         {!draft && <div className="admin-dispatch-builder">
           <section className="admin-builder-step">
-            <header><span>1</span><div><strong>File automatique du {new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'long' }).format(new Date(`${date}T12:00:00+03:00`))}</strong><small>{busy ? 'Chargement de la file…' : `${pendingPackages.length} colis inclus selon leur ordre d’arrivée`}</small></div></header>
-            <div className="admin-location-summary"><Boxes aria-hidden="true" /><div><small>Périmètre du plan</small><strong>Toute la file admissible · {pendingPackages.length} colis</strong></div></div>
+            <header><span>1</span><div><strong>Colis récupérés</strong><small>{busy || !inventory ? 'Chargement…'
+              : inventory.period.closed ? 'Récupérations terminées' : 'Récupérations ouvertes'}</small></div></header>
+            {!busy && inventory && !hasActiveOrCompletedPlan && <>
+              <div className="admin-location-summary"><Boxes aria-hidden="true" /><div>
+                <small>{holders.size} livreur{holders.size > 1 ? 's' : ''} avec des colis</small>
+                <strong>{count} colis en main{missing > 0 && ` · ${missing} à traiter`}</strong>
+              </div></div>
+              {!ready && <p className="admin-settings-hint"><TriangleAlert aria-hidden="true" />
+                {inventory.locked ? 'La préparation est verrouillée pour cette journée.'
+                  : !inventory.period.closed ? 'Terminez les récupérations avant de répartir les colis.'
+                  : missing ? 'Reportez ou annulez les colis non récupérés.'
+                  : unavailable ? 'Un détenteur est inactif. Réactivez sa fiche ou corrigez la récupération.'
+                  : 'Aucun colis à répartir pour cette journée.'}
+              </p>}
+              {!ready && !inventory.locked && onOpenCollections && <div className="admin-toolbar">
+                <Button tone="admin" onClick={onOpenCollections}>Voir les récupérations</Button>
+              </div>}
+            </>}
             {hasActiveOrCompletedPlan && <p className="admin-settings-hint"><PackageCheck aria-hidden="true" />Le plan unique de cette date est déjà enregistré.</p>}
             {!hasActiveOrCompletedPlan && history.some((plan) => plan.status === 'FAILED') && <p className="admin-settings-hint admin-settings-hint--warning"><TriangleAlert aria-hidden="true" />Le dernier calcul a échoué. Vous pouvez relancer le dispatch.</p>}
           </section>
 
           <section className="admin-builder-step">
-            <header><span>2</span><div><strong>Livreurs en service</strong><small>Seuls les profils actifs sont proposés</small></div></header>
+            <header><span>2</span><div><strong>Livreurs en service</strong><small>Les détenteurs restent sélectionnés pour les échanges</small></div></header>
             <div className="admin-segmented" role="group" aria-label="Mode de répartition">
               <button type="button" className={deliveryAutomationMode === 'AUTOMATIC' ? 'is-active' : undefined}
                 aria-pressed={deliveryAutomationMode === 'AUTOMATIC'} disabled={creating} onClick={() => setDeliveryAutomationMode('AUTOMATIC')}><Sparkles aria-hidden="true" />Automatique</button>
@@ -438,9 +471,9 @@ export function AdminDispatchPanel({
                   <input
                     type="checkbox"
                     aria-label={`Sélectionner ${courier.name}`}
-                    disabled={creating}
+                    disabled={creating || holders.has(courier.id)}
                     checked={courierIds.has(courier.id)}
-                    onChange={(event) => setCourierIds((current) => {
+                    onChange={(event) => setExtraIds((current) => {
                       const next = new Set(current)
                       if (event.target.checked) next.add(courier.id)
                       else next.delete(courier.id)
@@ -448,7 +481,7 @@ export function AdminDispatchPanel({
                     })}
                   />
                   <span><Bike aria-hidden="true" /></span>
-                  <div><strong>{courier.name}</strong><small>{vehicleLabel(courier.vehicleType)} · {courier.effectiveMaxWeightKg} kg · départ {courier.defaultDepartureTime.slice(0, 5)}</small></div>
+                  <div><strong>{courier.name}</strong>{holders.has(courier.id) && <small>{holders.get(courier.id)} colis en main</small>}<small>{vehicleLabel(courier.vehicleType)} · {courier.effectiveMaxWeightKg} kg · départ {courier.defaultDepartureTime.slice(0, 5)}</small></div>
                 </label>
                 <div className="admin-courier-selection__role">
                   <div className="admin-segmented" role="group" aria-label={`Type de ${courier.name}`}>
@@ -486,9 +519,9 @@ export function AdminDispatchPanel({
             )}
           </section>
 
-          <button className="admin-button admin-button--generate" type="button" onClick={() => void create()} disabled={creating || loadingDraft || busy || !currentQueue || pendingPackages.length === 0 || hasActiveOrCompletedPlan}>
+          <button className="admin-button admin-button--generate" type="button" onClick={() => void create()} disabled={creating || loadingDraft || busy || !ready || hasActiveOrCompletedPlan}>
             {creating ? <LoaderCircle className="admin-spin" aria-hidden="true" /> : <Sparkles aria-hidden="true" />}
-            {loadingDraft ? 'Recherche d’un brouillon…' : creating ? 'Préparation du brouillon…' : `Organiser ${pendingPackages.length} colis`}
+            {loadingDraft ? 'Recherche d’un brouillon…' : creating ? 'Préparation du brouillon…' : `Organiser ${count} colis`}
           </button>
         </div>}
 

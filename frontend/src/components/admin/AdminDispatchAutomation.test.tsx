@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { AdminQueue, Courier, CourierWorkType, OperationalSettings } from '../../api/admin'
+import type { CollectionBoard, Courier, CourierWorkType, OperationalSettings } from '../../api/admin'
 import { createManualDraft, getActiveManualDraft } from '../../api/manualDispatch'
 import { AdminDispatchPanel } from './AdminDispatchPanel'
 import { draftFixture } from './manualDispatch.fixtures'
@@ -28,26 +28,11 @@ function courier(id: string, name: string, workType?: CourierWorkType, active = 
   }
 }
 
-function queue(date = DATE): AdminQueue {
+function board(date = DATE): CollectionBoard {
   return {
-    date,
-    stats: {
-      dailyLimit: 30, pendingRequestCount: 1, partiallyDispatchedRequestCount: 0,
-      pendingPackageCount: 1, remainingCapacity: 29, capacityExceeded: false,
-    },
-    requests: [{
-      id: 'request', ownerAccountId: 'seller', ownerDisplayName: 'Boutique',
-      requestKind: 'NORMAL', createdByAdministration: false, requestedDate: date,
-      pickup: point,
-      capacity: { limit: 30, current: 0, requested: 1, projected: 1, warning: false, accepted: true },
-      status: 'PENDING', version: 0, createdAt: `${date}T06:00:00Z`, updatedAt: `${date}T06:00:00Z`,
-      packages: [{
-        id: 'parcel', sequenceNumber: 1, recipientName: 'Destinataire', faritra: false,
-        destination: point, contact: '0381415216', amountToCollectAriary: 15000,
-        mobileMoneyPaid: false, effectiveWeightKg: 1, weightSource: 'DEFAULT_SETTING',
-        status: 'PENDING', version: 0, createdAt: `${date}T06:00:00Z`, updatedAt: `${date}T06:00:00Z`,
-      }],
-    }],
+    date, locked: false, period: { revision: 1, closed: true },
+    parcels: [{ id: 'parcel', version: 1, requestId: 'request', seller: 'Boutique',
+      pickup: 'Analakely', recipient: 'Destinataire', destination: 'Ivato', holderId: 'c1', editable: true }],
   }
 }
 
@@ -64,7 +49,7 @@ const settings: OperationalSettings = {
 
 function props(couriers = [courier('c1', 'Baptiste', 'SALARIED'), courier('c2', 'Jean', 'SALARIED'), courier('c3', 'Hery', 'RELIEF')], date = DATE) {
   return {
-    accessToken: 'token', date, queue: queue(date), couriers, settings,
+    accessToken: 'token', date, board: board(date), couriers, settings,
     history: [], busy: false, onDateChange: vi.fn(), onCreated: vi.fn(),
   }
 }
@@ -92,11 +77,30 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.clearAllMocks() })
 
 describe('dispatch delivery automation setup', () => {
+  it('requiert la fin des récupérations et le traitement des colis manquants', async () => {
+    const input = props()
+    const open = vi.fn()
+    const inventory = board()
+    inventory.period.closed = false
+    const view = render(<AdminDispatchPanel {...input} board={inventory} onOpenCollections={open} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Voir les récupérations' }))
+    expect(open).toHaveBeenCalledOnce()
+    expect(screen.getByRole('button', { name: 'Organiser 1 colis' })).toBeDisabled()
+    view.rerender(<AdminDispatchPanel {...input} board={{ ...board(), parcels: [
+      ...inventory.parcels, { ...inventory.parcels[0], id: 'missing', holderId: null },
+    ] }} />)
+    expect(screen.getByText(/Reportez ou annulez/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Organiser 1 colis' })).toBeDisabled()
+  })
+
   it('reprend les types des fiches et traite un profil historique comme salarié', async () => {
     render(<AdminDispatchPanel {...props([
       courier('c1', 'Baptiste'), courier('c2', 'Hery', 'RELIEF'), courier('inactive', 'Absent', 'RELIEF', false),
     ])} />)
     await ready()
+    const holder = screen.getByRole('checkbox', { name: 'Sélectionner Baptiste' })
+    expect(holder).toBeChecked()
+    expect(holder).toBeDisabled()
     expect(within(roleGroup('Baptiste')).getByRole('button', { name: 'Salarié' })).toHaveAttribute('aria-pressed', 'true')
     expect(within(roleGroup('Hery')).getByRole('button', { name: 'Secours' })).toHaveAttribute('aria-pressed', 'true')
     expect(screen.queryByRole('checkbox', { name: 'Sélectionner Absent' })).not.toBeInTheDocument()
@@ -106,7 +110,7 @@ describe('dispatch delivery automation setup', () => {
   it('affiche 35/35/30 pour deux salariés et un secours, puis envoie le mode automatique', async () => {
     render(<AdminDispatchPanel {...props()} />)
     await ready()
-    select('Baptiste'); select('Jean'); select('Hery')
+    select('Jean'); select('Hery')
     expect(within(courierRow('Baptiste')).getByText('35 %')).toBeInTheDocument()
     expect(within(courierRow('Jean')).getByText('35 %')).toBeInTheDocument()
     expect(within(courierRow('Hery')).getByText('30 %')).toBeInTheDocument()
@@ -122,7 +126,7 @@ describe('dispatch delivery automation setup', () => {
   it.each(['SALARIED', 'RELIEF'] as const)('répartit 100 %% quand seul le groupe %s travaille', async (workType) => {
     render(<AdminDispatchPanel {...props([courier('c1', 'Baptiste', workType), courier('c2', 'Jean', workType)])} />)
     await ready()
-    select('Baptiste'); select('Jean')
+    select('Jean')
     expect(within(courierRow('Baptiste')).getByText('50 %')).toBeInTheDocument()
     expect(within(courierRow('Jean')).getByText('50 %')).toBeInTheDocument()
   })
@@ -131,7 +135,7 @@ describe('dispatch delivery automation setup', () => {
     const input = props()
     render(<AdminDispatchPanel {...input} />)
     await ready()
-    select('Baptiste'); select('Hery')
+    select('Hery')
     fireEvent.click(within(roleGroup('Baptiste')).getByRole('button', { name: 'Secours' }))
     expect(within(courierRow('Baptiste')).getByText('50 %')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Semi-auto' }))
@@ -147,7 +151,7 @@ describe('dispatch delivery automation setup', () => {
   it('exclut les livreurs désélectionnés et leurs changements temporaires de la requête', async () => {
     render(<AdminDispatchPanel {...props()} />)
     await ready()
-    select('Baptiste'); select('Hery')
+    select('Hery')
     fireEvent.click(within(roleGroup('Hery')).getByRole('button', { name: 'Salarié' }))
     select('Hery')
     fireEvent.click(screen.getByRole('button', { name: 'Organiser 1 colis' }))
@@ -161,10 +165,9 @@ describe('dispatch delivery automation setup', () => {
     const initial = props()
     const view = render(<AdminDispatchPanel {...initial} />)
     await ready()
-    select('Baptiste')
     fireEvent.click(within(roleGroup('Baptiste')).getByRole('button', { name: 'Secours' }))
     fireEvent.click(screen.getByRole('button', { name: 'Semi-auto' }))
-    view.rerender(<AdminDispatchPanel {...initial} date="2026-12-15" queue={queue('2026-12-15')} />)
+    view.rerender(<AdminDispatchPanel {...initial} date="2026-12-15" board={board('2026-12-15')} />)
     await ready()
     expect(within(roleGroup('Baptiste')).getByRole('button', { name: 'Salarié' })).toHaveAttribute('aria-pressed', 'true')
     expect(screen.getByRole('button', { name: 'Automatique' })).toHaveAttribute('aria-pressed', 'true')

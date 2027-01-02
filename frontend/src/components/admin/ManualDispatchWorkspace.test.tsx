@@ -295,6 +295,17 @@ describe('espace de dispatch manuel', () => {
     expect(within(panel).getByRole('navigation', { name: 'Étapes du dispatch' })).toBeInTheDocument()
   })
 
+  it('ouvre directement les livraisons sans étape de récupération pour un nouvel inventaire', () => {
+    const initial = draftFixture()
+    const parcel = { ...initial.packages[0], heldByCourierId: 'c2' }
+    const draft = { ...initial, step: 'DELIVERY' as const, packages: [parcel], pickups: [],
+      deliveries: [{ packageId: parcel.packageId, courierId: 'c2', order: 0 }] }
+    render(<ManualDispatchWorkspace accessToken="token" draft={draft} onDraftChange={vi.fn()} onFinalized={vi.fn()} onCancelled={vi.fn()} />)
+    expect(screen.queryByRole('button', { name: /Récupérations/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Retour' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Vérification/ })).toBeEnabled()
+  })
+
   it('montre le stock déjà détenu sans récupération et initialise la livraison chez le détenteur', () => {
     const initial = draftFixture()
     const draft = { ...initial, packages: [{ ...initial.packages[0], heldByCourierId: 'c2' }], pickups: [] }

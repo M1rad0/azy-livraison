@@ -8,7 +8,7 @@
 .manual-workspace small { font-size: .75rem; color: #647586; }
 .manual-workspace__header, .manual-workspace__footer { display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap; }
 .manual-workspace__header p:last-child { margin-top: .45rem; font-size: .83rem; }
-.manual-workspace .manual-steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.manual-workspace .manual-steps { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
 .manual-steps button { justify-content: center; }
 .manual-steps button > span { display: grid; place-items: center; width: 1.5rem; height: 1.5rem; border-radius: 50%; background: #e8edf1; font-size: .75rem; }
 .manual-steps button.is-active > span { background: #fff0e3; color: #bf4e13; }

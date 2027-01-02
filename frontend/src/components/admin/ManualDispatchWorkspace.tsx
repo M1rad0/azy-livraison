@@ -94,6 +94,7 @@ export function ManualDispatchWorkspace({ accessToken, draft, onDraftChange, onF
   const invalidLoadRef = useRef(false)
   const workingRef = useRef(working)
   workingRef.current = working
+  const showPickups = working.pickups.length > 0 || working.step === 'COLLECTION'
   const phase = working.step === 'COLLECTION' ? 'COLLECTION' : 'DELIVERY'
   const editable = !busy && !automating && !conflict
   const automaticLoads = working.deliveryAutomationMode === 'AUTOMATIC'
@@ -317,14 +318,14 @@ export function ManualDispatchWorkspace({ accessToken, draft, onDraftChange, onF
 
   return <section className="admin-panel manual-workspace" aria-labelledby={headingId} aria-busy={busy || automating}>
     <header className="manual-workspace__header"><div><p className="admin-eyebrow">Dispatch manuel · {formatDate(working.serviceDate)}</p>
-      <h2 id={headingId}>Organiser la journée</h2><p className="admin-muted">{working.packages.length} colis · {working.pickups.length} points de récupération · {working.couriers.length} livreurs</p></div>
+      <h2 id={headingId}>Organiser la journée</h2><p className="admin-muted">{working.packages.length} colis · {showPickups && `${working.pickups.length} points de récupération · `}{working.couriers.length} livreurs</p></div>
       <div className="admin-toolbar"><small role="status">{automating ? 'Recherche d’une répartition…' : busy ? 'Enregistrement…' : invalidLoads ? 'Charges à ajuster · modifications non enregistrées' : dirty ? 'Modifications en cours…' : 'Brouillon enregistré'}</small>
         <button className="admin-button admin-button--ghost" type="button" disabled={!canProceed || !dirty} onClick={() => void save()}><Save />Enregistrer</button>
         {onClose && <button className="admin-button admin-button--ghost" type="button" disabled={!canProceed} onClick={() => void close()}><X />Fermer</button>}</div>
     </header>
     <nav className="admin-segmented manual-steps" aria-label="Étapes du dispatch">{([
       ['COLLECTION', 'Récupérations'], ['DELIVERY', 'Livraisons'], ['REVIEW', 'Vérification'],
-    ] as const).map(([step, label], i) => <button type="button" key={step} className={working.step === step ? 'is-active' : undefined}
+    ] as const).filter(([step]) => step !== 'COLLECTION' || showPickups).map(([step, label], i) => <button type="button" key={step} className={working.step === step ? 'is-active' : undefined}
       aria-current={working.step === step ? 'step' : undefined} disabled={!canProceed || (step !== 'COLLECTION' && missingPickups > 0) || (step === 'REVIEW' && missingPackages > 0)}
       onClick={() => go(step)}><span>{i + 1}</span>{label}</button>)}</nav>
     {message && <div className="admin-callout admin-callout--error" role="alert"><span>{message}</span>{conflict && <button type="button" className="admin-button admin-button--ghost" onClick={() => void reload()}>Recharger le brouillon</button>}</div>}
@@ -418,7 +419,7 @@ export function ManualDispatchWorkspace({ accessToken, draft, onDraftChange, onF
         title={phase === 'COLLECTION' ? 'Proposer des récupérations proches des départs, sans tenir compte du poids.' : 'Respecter les charges souhaitées en regroupant les destinations proches sur cinq axes souples. Tous les livreurs travaillent si le nombre de colis le permet ; échanges et retouches libres.'}
         disabled={!canProceed || !working.couriers.length || !(phase === 'COLLECTION' ? working.pickups.length : working.packages.length) || (phase === 'DELIVERY' && !!missingPickups)} onClick={() => void autoAssign()}>
         {automating ? <LoaderCircle className="admin-spin" aria-hidden="true" /> : <WandSparkles aria-hidden="true" />}<span>{automating ? 'Calcul en cours…' : 'Répartition automatique'}</span></button>}
-      <div className="admin-toolbar">{working.step !== 'COLLECTION' && <button type="button" className="admin-button admin-button--ghost" disabled={!canProceed} onClick={() => go(working.step === 'REVIEW' ? 'DELIVERY' : 'COLLECTION')}>Retour</button>}
+      <div className="admin-toolbar">{(working.step === 'REVIEW' || (working.step === 'DELIVERY' && showPickups)) && <button type="button" className="admin-button admin-button--ghost" disabled={!canProceed} onClick={() => go(working.step === 'REVIEW' ? 'DELIVERY' : 'COLLECTION')}>Retour</button>}
         {working.step === 'COLLECTION' && <button className="admin-button" type="button" disabled={!canProceed || missingPickups > 0} onClick={() => go('DELIVERY')}>Répartir les colis</button>}
         {working.step === 'DELIVERY' && <button className="admin-button" type="button" disabled={!canProceed || missingPackages > 0} onClick={() => go('REVIEW')}>Vérifier le dispatch</button>}
         {working.step === 'REVIEW' && <button className="admin-button" type="button" disabled={!canProceed || !!missingPickups || !!missingPackages} onClick={() => void save(true)}>{busy ? <LoaderCircle className="admin-spin" /> : <Check />}Valider le dispatch</button>}
