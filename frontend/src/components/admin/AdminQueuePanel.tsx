@@ -195,7 +195,7 @@ export function AdminQueuePanel({
         <>
           <div className="admin-selection-bar admin-selection-bar--automatic">
             <span><strong>{pendingPackages.length}</strong> colis en attente</span>
-            <small>Le plan inclura automatiquement toute la file admissible de la date choisie.</small>
+            <small>Le dispatch se prépare après la fin des récupérations.</small>
           </div>
 
           <div className="admin-request-list">

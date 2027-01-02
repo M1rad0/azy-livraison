@@ -74,20 +74,11 @@ function portalFetchMock(
 ) {
   return vi.fn().mockImplementation((input: string) => {
     if (input.startsWith('/api/admin/delivery-requests')) return Promise.resolve(jsonResponse(globalRequests))
-    if (input.startsWith('/api/admin/queue?')) {
+    if (input.startsWith('/api/admin/delivery-packages/collections?')) {
       const date = new URL(input, 'http://localhost').searchParams.get('date') ?? TEST_TODAY
-      const pendingPackageCount = dayRequests.reduce((count, request) => count + request.packages.length, 0)
       return Promise.resolve(jsonResponse({
-        date,
-        stats: {
-          dailyLimit: 30,
-          pendingRequestCount: dayRequests.length,
-          partiallyDispatchedRequestCount: 0,
-          pendingPackageCount,
-          remainingCapacity: Math.max(0, 30 - pendingPackageCount),
-          capacityExceeded: false,
-        },
-        requests: dayRequests,
+        date, period: { closed: true }, locked: false,
+        parcels: dayRequests.flatMap(r => r.packages.map(p => ({ id: p.id, holderId: 'c1', editable: true }))),
       }))
     }
     if (input.startsWith('/api/admin/dispatch-plans')) return Promise.resolve(jsonResponse(dispatchHistory))
@@ -100,7 +91,9 @@ function portalFetchMock(
     if (input === '/api/admin/delivery-packages/postponed') return Promise.resolve(jsonResponse([]))
     if (input === '/api/admin/delivery-packages/returns') return Promise.resolve(jsonResponse([]))
     if (input === '/api/admin/settings/pricing') return Promise.resolve(jsonResponse(pricingPolicy))
-    if (input === '/api/admin/couriers') return Promise.resolve(jsonResponse([]))
+    if (input === '/api/admin/couriers') return Promise.resolve(jsonResponse([{
+      id: 'c1', active: true, name: 'Rado', vehicleType: 'MOTO', defaultDepartureTime: '06:00',
+    }]))
     if (input === '/api/admin/vehicle-presets') return Promise.resolve(jsonResponse([]))
     if (input === '/api/admin/settings') return Promise.resolve(jsonResponse({
       dailyPackageLimit: 30,
@@ -154,47 +147,8 @@ describe('AdminPortal', () => {
       if (input.startsWith('/api/admin/delivery-requests')) {
         return Promise.resolve(jsonResponse([requestFixture({ requestedDate: '2026-08-22' })]))
       }
-      if (input.startsWith('/api/admin/queue?')) {
-        return Promise.resolve(jsonResponse({
-          date: '2026-08-22',
-          stats: {
-            dailyLimit: 30,
-            pendingRequestCount: 1,
-            partiallyDispatchedRequestCount: 0,
-            pendingPackageCount: 1,
-            remainingCapacity: 29,
-            capacityExceeded: false,
-          },
-          requests: [{
-            id: 'request-1',
-            ownerAccountId: 'account-1',
-            ownerDisplayName: 'Boutique Rado',
-            ownerPhone: '034 11 222 33',
-            requestedDate: '2026-08-22',
-            pickup: { label: 'Magasin', query: 'Analakely', latitude: -18.91, longitude: 47.52 },
-            capacity: { limit: 30, current: 0, requested: 1, projected: 1, warning: false, accepted: false },
-            status: 'PENDING',
-            version: 0,
-            createdAt: '2026-08-21T12:00:00Z',
-            updatedAt: '2026-08-21T12:00:00Z',
-            packages: [{
-              id: 'package-1',
-              sequenceNumber: 1,
-              recipientName: 'Rado',
-              faritra: true,
-              destination: { query: 'Ankorondrano', latitude: -18.87, longitude: 47.52 },
-              contact: '034 00 000 00',
-              amountToCollectAriary: 25000,
-              mobileMoneyPaid: false,
-              effectiveWeightKg: 1,
-              weightSource: 'DEFAULT_SETTING',
-              status: 'PENDING',
-              version: 0,
-              createdAt: '2026-08-21T12:00:00Z',
-              updatedAt: '2026-08-21T12:00:00Z',
-            }],
-          }],
-        }))
+      if (input.startsWith('/api/admin/delivery-packages/collections?')) {
+        return Promise.resolve(jsonResponse({ date: TEST_TODAY, period: { closed: false }, parcels: [] }))
       }
       if (input.startsWith('/api/admin/dispatch-plans')) return Promise.resolve(jsonResponse([]))
       if (input.startsWith('/api/admin/manual-dispatch-drafts/active')) return Promise.resolve(new Response(null, { status: 204 }))
@@ -229,7 +183,7 @@ describe('AdminPortal', () => {
     expect(fetchMock).toHaveBeenCalledWith('/api/admin/delivery-requests?pendingOnly=true', expect.objectContaining({
       headers: expect.objectContaining({ Authorization: 'Bearer admin-token' }),
     }))
-    expect(fetchMock).toHaveBeenCalledWith(expect.stringMatching(/^\/api\/admin\/queue\?date=/), expect.objectContaining({
+    expect(fetchMock).toHaveBeenCalledWith(expect.stringMatching(/^\/api\/admin\/delivery-packages\/collections\?date=/), expect.objectContaining({
       headers: expect.objectContaining({ Authorization: 'Bearer admin-token' }),
     }))
 
@@ -258,9 +212,9 @@ describe('AdminPortal', () => {
       '/api/admin/delivery-requests?from=2026-08-24&to=2026-08-30&client=Boutique+Soa&pendingOnly=true',
       expect.objectContaining({ headers: expect.objectContaining({ Authorization: 'Bearer admin-token' }) }),
     ))
-    const datedQueueCalls = fetchMock.mock.calls.filter(([input]) => String(input).startsWith('/api/admin/queue?date='))
+    const datedQueueCalls = fetchMock.mock.calls.filter(([input]) => String(input).startsWith('/api/admin/delivery-packages/collections?date='))
     expect(datedQueueCalls).toHaveLength(1)
-    expect(datedQueueCalls[0]?.[0]).toBe(`/api/admin/queue?date=${TEST_TODAY}`)
+    expect(datedQueueCalls[0]?.[0]).toBe(`/api/admin/delivery-packages/collections?date=${TEST_TODAY}`)
   })
 
   it('choisit une date d’activité dans Dispatch indépendamment de la vue globale', async () => {
@@ -278,7 +232,7 @@ describe('AdminPortal', () => {
     fireEvent.change(activityDate, { target: { value: '2099-12-30' } })
 
     await waitFor(() => {
-      expect(fetchMock).toHaveBeenCalledWith('/api/admin/queue?date=2099-12-30', expect.anything())
+      expect(fetchMock).toHaveBeenCalledWith('/api/admin/delivery-packages/collections?date=2099-12-30', expect.anything())
       expect(fetchMock).toHaveBeenCalledWith('/api/admin/dispatch-plans?date=2099-12-30', expect.anything())
     })
     expect(activityDate).toHaveValue('2099-12-30')
@@ -459,7 +413,7 @@ describe('AdminPortal', () => {
     expect(fetchMock).not.toHaveBeenCalledWith('/api/admin/delivery-packages/postponed', expect.anything())
   })
 
-  it('prépare automatiquement toute la file admissible sans sélection manuelle', async () => {
+  it('prépare les colis récupérés et sélectionne leur détenteur', async () => {
     const todayRequest = requestFixture({
       requestId: 'request-today',
       packageId: 'package-today',
@@ -474,7 +428,7 @@ describe('AdminPortal', () => {
     expect(screen.queryByRole('checkbox', { name: /Sélectionner le colis/ })).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Préparer la journée' }))
 
-    expect(await screen.findByText(/1 colis inclus selon leur ordre d’arrivée/)).toBeInTheDocument()
+    expect(await screen.findByRole('checkbox', { name: 'Sélectionner Rado' })).toBeChecked()
     expect(screen.queryByRole('button', { name: /Sélection/ })).not.toBeInTheDocument()
     await waitFor(() => expect(screen.getByRole('button', { name: 'Organiser 1 colis' })).toBeEnabled())
   })

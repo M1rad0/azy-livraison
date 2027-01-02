@@ -15,6 +15,8 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import com.azylivraison.dispatch.service.DispatchCollectionGuard;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.HttpHeaders;
@@ -33,6 +35,9 @@ import tools.jackson.databind.ObjectMapper;
 @ActiveProfiles("test")
 @Transactional
 class DeliveryRequestApiIntegrationTest {
+
+    @MockitoSpyBean
+    private DispatchCollectionGuard dispatchCollections;
 
     private static final UUID CLIENT_ONE_ID = UUID.fromString("10000000-0000-0000-0000-000000000001");
     private static final UUID CLIENT_TWO_ID = UUID.fromString("10000000-0000-0000-0000-000000000002");
@@ -740,6 +745,8 @@ class DeliveryRequestApiIntegrationTest {
     }
 
     private void createManualDraft(String date, UUID courier, String key) throws Exception {
+        // Recreate a pre-collection draft to exercise backwards compatibility.
+        org.mockito.Mockito.doNothing().when(dispatchCollections).requireReady(LocalDate.parse(date));
         mockMvc.perform(post("/api/admin/manual-dispatch-drafts").with(admin())
                         .header("Idempotency-Key", key).contentType(MediaType.APPLICATION_JSON)
                         .content("""

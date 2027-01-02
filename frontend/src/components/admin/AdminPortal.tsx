@@ -5,13 +5,13 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { BadgeDollarSign, Banknote, Bike, Boxes, CalendarClock, ClipboardCheck, MessageSquareText, PackageCheck, Settings2, Sparkles, TriangleAlert, UsersRound, WalletCards, Zap } from 'lucide-react'
 import {
   cancelAdminDeliveryPackage,
-  getAdminQueue,
+  getCollections,
   getOperationalSettings,
   listCouriers,
   listDeliveryRequests,
   listDispatchPlans,
   listVehiclePresets,
-  type AdminQueue,
+  type CollectionBoard,
   type Courier,
   type DeliveryPackage,
   type DeliveryRequest,
@@ -75,7 +75,7 @@ export function AdminPortal({ accessToken }: { accessToken: string }) {
   })
   const [pendingRequests, setPendingRequests] = useState<DeliveryRequest[]>([])
   const [dispatchDate, setDispatchDate] = useState(antananarivoToday)
-  const [dispatchQueue, setDispatchQueue] = useState<AdminQueue>()
+  const [collectionBoard, setCollectionBoard] = useState<CollectionBoard>()
   const [couriers, setCouriers] = useState<Courier[]>([])
   const [settings, setSettings] = useState<OperationalSettings>()
   const [presets, setPresets] = useState<VehiclePreset[]>([])
@@ -128,12 +128,12 @@ export function AdminPortal({ accessToken }: { accessToken: string }) {
     setDispatchBusy(true)
     setMessage(undefined)
     try {
-      const [nextQueue, nextHistory] = await Promise.all([
-        getAdminQueue(dispatchDate, accessToken, signal),
+      const [nextBoard, nextHistory] = await Promise.all([
+        getCollections(dispatchDate, accessToken, signal),
         listDispatchPlans(dispatchDate, accessToken, signal),
       ])
       if (signal?.aborted || loadId !== dispatchLoadId.current) return
-      setDispatchQueue(nextQueue)
+      setCollectionBoard(nextBoard)
       setHistory(nextHistory)
     } catch (error) {
       if ((error as { name?: string }).name !== 'AbortError'
@@ -185,7 +185,7 @@ export function AdminPortal({ accessToken }: { accessToken: string }) {
     await Promise.all([loadPending(), loadDispatchDay()])
   }
 
-  const currentDispatchQueue = dispatchQueue?.date === dispatchDate ? dispatchQueue : undefined
+  const currentBoard = collectionBoard?.date === dispatchDate ? collectionBoard : undefined
   const currentHistory = history.filter((plan) => plan.serviceDate === dispatchDate)
 
   return (
@@ -231,7 +231,8 @@ export function AdminPortal({ accessToken }: { accessToken: string }) {
         <AdminDispatchPanel
           accessToken={accessToken}
           date={dispatchDate}
-          queue={currentDispatchQueue}
+          board={currentBoard}
+          onOpenCollections={() => openTab('collections')}
           busy={dispatchBusy}
           couriers={couriers}
           settings={settings}

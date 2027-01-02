@@ -1445,7 +1445,7 @@ export interface CollectionBoard {
 
 export type CollectionAction = 'COLLECT' | 'CORRECT' | 'UNDO'
 const collectionPath = 'delivery-packages/collections'
-export function getCollections(date: string, token: string, signal: AbortSignal) {
+export function getCollections(date: string, token: string, signal?: AbortSignal) {
   return adminRequest<CollectionBoard>(`${collectionPath}?date=${encodeURIComponent(date)}`, token, { signal })
 }
 

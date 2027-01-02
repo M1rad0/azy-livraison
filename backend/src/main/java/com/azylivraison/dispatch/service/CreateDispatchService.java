@@ -89,6 +89,7 @@ public class CreateDispatchService {
     private final RoutingProperties routingProperties;
     private final TransactionTemplate transactionTemplate;
     private final ObjectMapper objectMapper;
+    private final DispatchCollectionGuard collections;
 
     public CreateDispatchService(
             DispatchPlanRepository dispatchPlanRepository,
@@ -99,7 +100,9 @@ public class CreateDispatchService {
             ViaHubOptimizationFacade optimizationFacade,
             RoutingProperties routingProperties,
             TransactionTemplate transactionTemplate,
+            DispatchCollectionGuard collections,
             ObjectMapper objectMapper) {
+        this.collections = collections;
         this.dispatchPlanRepository = dispatchPlanRepository;
         this.dispatchSourceRepository = dispatchSourceRepository;
         this.settingsRepository = settingsRepository;
@@ -175,9 +178,7 @@ public class CreateDispatchService {
             }
             return ClaimResult.replay(previous);
         }
-        if (dispatchSourceRepository.hasUnresolvedCollections(command.serviceDate())) {
-            throw new DispatchConflictException("Traitez les colis non récupérés dans Récupérations avant le dispatch.");
-        }
+        collections.requireReady(command.serviceDate());
         dispatchPlanRepository.beginOperationDay(
                 command.serviceDate(), command.actorAccountId(), Instant.now().minus(STALE_DISPATCH_TIMEOUT));
         OperationalSettings settings = settingsRepository.find()

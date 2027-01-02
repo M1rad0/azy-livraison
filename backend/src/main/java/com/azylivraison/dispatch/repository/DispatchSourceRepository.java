@@ -72,8 +72,7 @@ public class DispatchSourceRepository {
     }
 
     public boolean hasUnresolvedCollections(LocalDate date) {
-        return com.azylivraison.delivery.repository.CollectionPeriodRepository.isClosed(jdbcTemplate.getJdbcTemplate(), date)
-                && Boolean.TRUE.equals(jdbcTemplate.queryForObject("""
+        return Boolean.TRUE.equals(jdbcTemplate.queryForObject("""
                     SELECT EXISTS (SELECT 1 FROM delivery_package p
                         JOIN delivery_request r ON r.id = p.delivery_request_id
                         WHERE r.requested_date = :date AND r.request_kind = 'NORMAL'

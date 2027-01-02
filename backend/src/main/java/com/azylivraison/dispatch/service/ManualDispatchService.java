@@ -38,10 +38,13 @@ public class ManualDispatchService {
     private final OperationalSettingsRepository settings;
     private final JdbcTemplate jdbc;
     private final ObjectMapper mapper;
+    private final DispatchCollectionGuard collectionGuard;
 
     public ManualDispatchService(ManualDispatchDraftRepository drafts, DispatchPlanRepository plans,
             DispatchSourceRepository source, CreateDispatchService reader, DispatchPlanControlService controls,
-            OperationalSettingsRepository settings, JdbcTemplate jdbc, ObjectMapper mapper) {
+            OperationalSettingsRepository settings, JdbcTemplate jdbc, ObjectMapper mapper,
+            DispatchCollectionGuard collectionGuard) {
+        this.collectionGuard = collectionGuard;
         this.drafts = drafts;
         this.plans = plans;
         this.source = source;
@@ -80,6 +83,9 @@ public class ManualDispatchService {
         if (!"DRAFT".equals(current.status())) return;
         List<DispatchSourcePackage> packages = source.findPending(date);
         if (packages.isEmpty()) { cancel(current.id(), current.version(), actor); return; }
+        if (current.pickups().isEmpty() && packages.stream().anyMatch(p -> p.heldByCourierId() == null)) {
+            throw new DispatchConflictException("Annulez le brouillon avant de modifier les récupérations.");
+        }
         List<Pickup> pickups = groupedPickups(packages);
         Set<String> pickupIds = pickups.stream().map(Pickup::id).collect(Collectors.toSet());
         Set<UUID> packageIds = packages.stream().map(DispatchSourcePackage::packageId).collect(Collectors.toSet());
@@ -151,9 +157,7 @@ public class ManualDispatchService {
         List<DraftCourier> effectiveCouriers = previous != null ? couriers
                 : mode == DeliveryAutomationMode.AUTOMATIC
                     ? automaticDeliveryLoads(couriers, salariedPercent, reliefPercent) : equalDeliveryLoads(couriers);
-        if (source.hasUnresolvedCollections(date)) {
-            throw new DispatchConflictException("Traitez les colis non récupérés dans Récupérations avant le dispatch.");
-        }
+        if (previous == null) collectionGuard.requireReady(date);
         List<DispatchSourcePackage> packages = source.findPending(date);
         Set<UUID> selectedIds = effectiveCouriers.stream().map(DraftCourier::courierId).collect(Collectors.toSet());
         if (packages.stream().anyMatch(p -> p.heldByCourierId() != null && !selectedIds.contains(p.heldByCourierId()))) {
@@ -162,8 +166,14 @@ public class ManualDispatchService {
         plans.beginOperationDay(date, actor, Instant.now().minusSeconds(1800));
         if (packages.isEmpty()) throw new DispatchInputException("Aucun colis normal n'est en attente pour cette date.");
         List<Pickup> pickups = groupedPickups(packages);
-        ManualDispatchDraft draft = new ManualDispatchDraft(UUID.randomUUID(), date, 0, "DRAFT", Step.COLLECTION,
-                hub, effectiveCouriers, packages, pickups, List.of(), List.of(), null, mode, salariedPercent, reliefPercent);
+        Map<UUID, Integer> nextOrder = new HashMap<>();
+        List<Delivery> deliveries = pickups.isEmpty() ? packages.stream()
+                .map(p -> new Delivery(p.packageId(), p.heldByCourierId(),
+                        nextOrder.merge(p.heldByCourierId(), 1, Integer::sum) - 1))
+                .toList() : List.of();
+        ManualDispatchDraft draft = new ManualDispatchDraft(UUID.randomUUID(), date, 0, "DRAFT",
+                pickups.isEmpty() ? Step.DELIVERY : Step.COLLECTION,
+                hub, effectiveCouriers, packages, pickups, List.of(), deliveries, null, mode, salariedPercent, reliefPercent);
         if (previous != null) {
             if (!packageIds(previous).equals(packageIds(draft))) {
                 throw new DispatchConflictException("La liste des colis a changé. Recommencez la préparation du dispatch.");
