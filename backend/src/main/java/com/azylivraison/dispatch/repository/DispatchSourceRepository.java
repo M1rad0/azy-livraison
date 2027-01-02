@@ -71,6 +71,17 @@ public class DispatchSourceRepository {
                 """, Integer.class);
     }
 
+    public boolean hasUnresolvedCollections(LocalDate date) {
+        return com.azylivraison.delivery.repository.CollectionPeriodRepository.isClosed(jdbcTemplate.getJdbcTemplate(), date)
+                && Boolean.TRUE.equals(jdbcTemplate.queryForObject("""
+                    SELECT EXISTS (SELECT 1 FROM delivery_package p
+                        JOIN delivery_request r ON r.id = p.delivery_request_id
+                        WHERE r.requested_date = :date AND r.request_kind = 'NORMAL'
+                          AND r.cancelled_before_processing_at IS NULL AND p.cancelled_before_processing_at IS NULL
+                          AND p.status = 'PENDING' AND p.final_outcome IS NULL AND p.held_by_courier_id IS NULL)
+                    """, new MapSqlParameterSource("date", date), Boolean.class));
+    }
+
     public List<DispatchSourcePackage> findPending(LocalDate serviceDate) {
         return findPending(serviceDate, null);
     }

@@ -151,6 +151,9 @@ public class ManualDispatchService {
         List<DraftCourier> effectiveCouriers = previous != null ? couriers
                 : mode == DeliveryAutomationMode.AUTOMATIC
                     ? automaticDeliveryLoads(couriers, salariedPercent, reliefPercent) : equalDeliveryLoads(couriers);
+        if (source.hasUnresolvedCollections(date)) {
+            throw new DispatchConflictException("Traitez les colis non récupérés dans Récupérations avant le dispatch.");
+        }
         List<DispatchSourcePackage> packages = source.findPending(date);
         Set<UUID> selectedIds = effectiveCouriers.stream().map(DraftCourier::courierId).collect(Collectors.toSet());
         if (packages.stream().anyMatch(p -> p.heldByCourierId() != null && !selectedIds.contains(p.heldByCourierId()))) {

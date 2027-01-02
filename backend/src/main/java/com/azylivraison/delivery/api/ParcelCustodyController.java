@@ -1,5 +1,7 @@
 package com.azylivraison.delivery.api;
 
+import com.azylivraison.delivery.repository.CollectionPeriodRepository.Parcel;
+import com.azylivraison.delivery.repository.CollectionPeriodRepository.Period;
 import com.azylivraison.delivery.service.ParcelCustodyService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
@@ -25,6 +27,21 @@ public class ParcelCustodyController {
     public record Item(@NotNull UUID packageId, @NotNull @PositiveOrZero Long version) {}
     public record Batch(@NotNull LocalDate date, @NotNull Action action, UUID courierId, Instant collectedAt,
                         @NotEmpty @Size(max = 500) List<@NotNull @Valid Item> items) {}
+
+    public record Board(LocalDate date, Period period, boolean locked, List<Parcel> parcels) {}
+    public record ChangePeriod(@NotNull LocalDate date, @NotNull @PositiveOrZero Long revision,
+            @NotNull Boolean closed, @NotNull List<@NotNull @Valid Item> remaining) {}
+
+    @GetMapping("/collections")
+    public Board board(@RequestParam LocalDate date) {
+        return custody.board(date);
+    }
+
+    @PutMapping("/collections/period")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void changePeriod(@Valid @RequestBody ChangePeriod change, @AuthenticationPrincipal Jwt jwt) {
+        custody.changePeriod(change, UUID.fromString(jwt.getClaimAsString("accountId")));
+    }
 
     @PostMapping("/collections")
     @ResponseStatus(HttpStatus.NO_CONTENT)

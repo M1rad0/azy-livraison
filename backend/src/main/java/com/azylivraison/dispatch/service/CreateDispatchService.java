@@ -175,6 +175,9 @@ public class CreateDispatchService {
             }
             return ClaimResult.replay(previous);
         }
+        if (dispatchSourceRepository.hasUnresolvedCollections(command.serviceDate())) {
+            throw new DispatchConflictException("Traitez les colis non récupérés dans Récupérations avant le dispatch.");
+        }
         dispatchPlanRepository.beginOperationDay(
                 command.serviceDate(), command.actorAccountId(), Instant.now().minus(STALE_DISPATCH_TIMEOUT));
         OperationalSettings settings = settingsRepository.find()

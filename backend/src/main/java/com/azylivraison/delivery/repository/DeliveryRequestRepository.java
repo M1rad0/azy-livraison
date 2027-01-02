@@ -117,6 +117,7 @@ public class DeliveryRequestRepository {
 
     /** A draft may keep admissions reserved, but is not a validated daily dispatch. */
     public boolean isDateAvailableForReschedule(LocalDate date) {
+        if (CollectionPeriodRepository.isClosed(jdbcTemplate, date)) return false;
         Integer count = jdbcTemplate.queryForObject("""
                 SELECT COUNT(*) FROM delivery_operation_day activity_day
                 WHERE activity_day.service_date = ? AND (
@@ -271,6 +272,7 @@ public class DeliveryRequestRepository {
     }
 
     public boolean isDateClosedForAdmissions(LocalDate date) {
+        if (CollectionPeriodRepository.isClosed(jdbcTemplate, date)) return true;
         Integer count = jdbcTemplate.queryForObject("""
                 SELECT COUNT(*)
                 FROM delivery_operation_day
@@ -669,7 +671,11 @@ public class DeliveryRequestRepository {
                             AND NOT EXISTS (SELECT 1 FROM dispatch_plan plan
                                 WHERE plan.service_date = dr.requested_date
                                   AND plan.status IN ('READY', 'READY_WITH_WARNINGS') AND plan.lifecycle_status = 'ACTIVE')))
-                    ) AS can_edit
+                    ) AS can_edit,
+                    (dr.request_kind = 'NORMAL' AND COALESCE((
+                        SELECT e.closed FROM delivery_collection_period_event e
+                        WHERE e.service_date = dr.requested_date ORDER BY e.revision DESC LIMIT 1
+                    ), FALSE)) AS collection_closed
                 FROM delivery_package dp JOIN delivery_request dr ON dr.id = dp.delivery_request_id
                 WHERE delivery_request_id = ? AND dp.cancelled_before_processing_at IS NULL
                 ORDER BY dp.sequence_number
@@ -768,7 +774,7 @@ public class DeliveryRequestRepository {
                 resultSet.getBoolean("can_edit"),
                 resultSet.getBoolean("collect_delivery_fee_from_seller"),
                 resultSet.getString("delivery_comment"), resultSet.getString("package_content"),
-                resultSet.getTimestamp("collected_at") != null);
+                resultSet.getTimestamp("collected_at") != null, resultSet.getBoolean("collection_closed"));
     }
 
     private Long nullableLong(ResultSet resultSet, String column) throws SQLException {

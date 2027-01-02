@@ -5,6 +5,8 @@ import com.azylivraison.delivery.api.ParcelCustodyController.*;
 import com.azylivraison.delivery.domain.StoredDeliveryRequest;
 import com.azylivraison.delivery.domain.DeliveryRequestKind;
 import com.azylivraison.delivery.repository.DeliveryRequestRepository;
+import com.azylivraison.delivery.repository.CollectionPeriodRepository;
+import java.time.LocalDate;
 import com.azylivraison.dispatch.service.ManualDispatchService;
 import java.sql.Timestamp;
 import java.time.Instant;
@@ -22,18 +24,48 @@ public class ParcelCustodyService {
     private final ManualDispatchService dispatch;
 
     private final DailyWorkflowRepository workflow;
+    private final CollectionPeriodRepository periods;
 
     public ParcelCustodyService(JdbcTemplate jdbc, DeliveryRequestRepository requests,
-            ManualDispatchService dispatch, DailyWorkflowRepository workflow) {
+            ManualDispatchService dispatch, DailyWorkflowRepository workflow, CollectionPeriodRepository periods) {
+        this.periods = periods;
         this.workflow = workflow;
         this.jdbc = jdbc;
         this.requests = requests;
         this.dispatch = dispatch;
     }
 
+    @Transactional(readOnly = true)
+    public Board board(LocalDate date) {
+        return new Board(date, periods.current(date), periods.locked(date), periods.parcels(date));
+    }
+
+    @Transactional
+    public void changePeriod(ChangePeriod change, UUID actor) {
+        requests.lockOperationalSettings();
+        var board = board(change.date());
+        if (change.date().isAfter(LocalDate.now(ZONE))) {
+            throw new InvalidDeliveryRequestException("La journée de récupération n’a pas encore commencé.");
+        }
+        if (board.locked()) {
+            throw new DeliveryPackageConflictException("Un dispatch ou une clôture bloque cette journée.");
+        }
+        var remaining = board.parcels().stream().filter(p -> p.holderId() == null)
+                .map(p -> new Item(p.id(), p.version())).toList();
+        if (board.period().revision() != change.revision() || board.period().closed() == change.closed()
+                || remaining.size() != change.remaining().size()
+                || !new HashSet<>(remaining).equals(new HashSet<>(change.remaining()))) {
+            throw new DeliveryPackageConflictException("La liste ou la période a changé. Actualisez avant de confirmer.");
+        }
+        periods.change(change.date(), change.revision(), change.closed(), actor);
+    }
+
     @Transactional
     public void record(Batch batch, UUID actor) {
         requests.lockOperationalSettings();
+        if (periods.current(batch.date()).closed()) {
+            throw new DeliveryPackageConflictException("Rouvrez les récupérations avant de modifier ce colis.");
+        }
         Instant now = Instant.now();
         boolean undo = batch.action() == Action.UNDO;
         Instant requestedTime = batch.collectedAt() == null && batch.action() == Action.COLLECT ? now : batch.collectedAt();

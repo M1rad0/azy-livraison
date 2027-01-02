@@ -959,8 +959,10 @@ class DispatchApiIntegrationTest {
     void persistsDeliveryLoadPreferencesThroughFinalizationAndReopeningWithoutConstrainingManualAssignments() throws Exception {
         UUID second = insertLoadCourier("Jean"), third = insertLoadCourier("Baptiste");
         ManualDispatchDraft draft = manualDraft("manual-delivery-loads", List.of(COURIER_ID, second, third));
+        // Automatic shares allocate the rounding remainder by UUID, not by selection order.
         assertEquals(List.of(new BigDecimal("33.34"), new BigDecimal("33.33"), new BigDecimal("33.33")),
-                draft.couriers().stream().map(ManualDispatchDraft.DraftCourier::deliveryLoadPercent).toList());
+                draft.couriers().stream().sorted(java.util.Comparator.comparing(c -> c.courierId().toString()))
+                        .map(ManualDispatchDraft.DraftCourier::deliveryLoadPercent).toList());
 
         var couriers = List.of(withLoad(draft.couriers().get(0), "50"),
                 withLoad(draft.couriers().get(1), "30"), withLoad(draft.couriers().get(2), "20"));

@@ -750,6 +750,70 @@ class DeliveryRequestApiIntegrationTest {
     }
 
     @Test
+    void closingCollectionProtectsSameDayAdmissionsAndLetsAdminResolveMissedParcels() throws Exception {
+        String date = LocalDate.now(java.time.ZoneId.of("Indian/Antananarivo")).toString();
+        String path = "/api/admin/delivery-packages/collections";
+        String request = requestJson(false, false).replace("2099-08-24", date);
+        var created = objectMapper.readTree(mockMvc.perform(post("/api/client/delivery-requests")
+                        .with(client(CLIENT_ONE_ID)).contentType(MediaType.APPLICATION_JSON).content(request))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString());
+        String id = created.get("packages").get(0).get("id").asText();
+        String stale = """
+                {"date":"%s","revision":0,"closed":true,"remaining":[]}
+                """.formatted(date);
+        String close = stale.replace("[]", "[{\"packageId\":\"" + id + "\",\"version\":0}]");
+        mockMvc.perform(get(path).param("date", date).with(client(CLIENT_ONE_ID))).andExpect(status().isForbidden());
+        mockMvc.perform(get(path).param("date", date).with(admin())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.period.closed").value(false))
+                .andExpect(jsonPath("$.parcels[0].id").value(id))
+                .andExpect(jsonPath("$.parcels[0].editable").value(true));
+        mockMvc.perform(put(path + "/period").with(client(CLIENT_ONE_ID)).contentType(MediaType.APPLICATION_JSON)
+                .content(close)).andExpect(status().isForbidden());
+        mockMvc.perform(put(path + "/period").with(admin()).contentType(MediaType.APPLICATION_JSON)
+                .content(stale)).andExpect(status().isConflict());
+        mockMvc.perform(put(path + "/period").with(admin()).contentType(MediaType.APPLICATION_JSON)
+                .content(close)).andExpect(status().isNoContent());
+        mockMvc.perform(get(path).param("date", date).with(admin())).andExpect(jsonPath("$.period.revision").value(1))
+                .andExpect(jsonPath("$.period.changedBy").isNotEmpty());
+        UUID courier = UUID.randomUUID();
+        jdbcTemplate.update("""
+                INSERT INTO courier_profile(id,name,active,vehicle_type,default_departure_time,
+                    departure_location_label,departure_latitude,departure_longitude)
+                VALUES (?,'Rado',TRUE,'MOTO','06:00','Depart',-18.9,47.5)
+                """, courier);
+        mockMvc.perform(post("/api/admin/manual-dispatch-drafts").with(admin())
+                        .header("Idempotency-Key", "missed-collection").contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"serviceDate":"%s","courierIds":["%s"],
+                                 "hubOverride":{"label":"Hub test","latitude":-18.9,"longitude":47.5}}
+                                """.formatted(date, courier)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message").value("Traitez les colis non récupérés dans Récupérations avant le dispatch."));
+        mockMvc.perform(post(path).with(admin()).contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"date":"%s","action":"COLLECT","courierId":"%s","items":[{"packageId":"%s","version":0}]}
+                                """.formatted(date, courier, id)))
+                .andExpect(status().isConflict());
+        mockMvc.perform(post("/api/client/delivery-requests").with(client(CLIENT_TWO_ID))
+                .contentType(MediaType.APPLICATION_JSON).content(request)).andExpect(status().isConflict());
+        mockMvc.perform(get("/api/client/delivery-requests").with(client(CLIENT_ONE_ID)))
+                .andExpect(jsonPath("$[0].packages[0].collectionClosed").value(true));
+        mockMvc.perform(post("/api/client/delivery-packages/{id}/cancel", id).with(client(CLIENT_ONE_ID))
+                .contentType(MediaType.APPLICATION_JSON).content("{\"version\":0}")).andExpect(status().isConflict());
+        mockMvc.perform(post("/api/admin/delivery-packages/{id}/reschedule", id).with(admin())
+                .contentType(MediaType.APPLICATION_JSON).content("""
+                        {"expectedVersion":0,"requestedDate":"2099-08-25"}
+                        """)).andExpect(status().isOk());
+        mockMvc.perform(get(path).param("date", date).with(admin())).andExpect(jsonPath("$.parcels.length()").value(0));
+        mockMvc.perform(put(path + "/period").with(admin()).contentType(MediaType.APPLICATION_JSON)
+                .content(stale.replace("true", "false"))).andExpect(status().isConflict());
+        mockMvc.perform(put(path + "/period").with(admin()).contentType(MediaType.APPLICATION_JSON)
+                .content(stale.replace("true", "false").replace(":0,", ":1,"))).andExpect(status().isNoContent());
+        mockMvc.perform(post("/api/client/delivery-requests").with(client(CLIENT_TWO_ID))
+                .contentType(MediaType.APPLICATION_JSON).content(request)).andExpect(status().isCreated());
+    }
+
+    @Test
     void collectionsAreAtomicVersionedRestrictedAndReversible() throws Exception {
         String date = java.time.LocalDate.now(java.time.ZoneId.of("Indian/Antananarivo")).toString();
         var parcels = objectMapper.readTree(mockMvc.perform(post("/api/client/delivery-requests").with(client(CLIENT_ONE_ID))

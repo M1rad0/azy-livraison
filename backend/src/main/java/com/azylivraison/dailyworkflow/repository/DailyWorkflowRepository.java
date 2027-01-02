@@ -1,5 +1,6 @@
 package com.azylivraison.dailyworkflow.repository;
 
+import com.azylivraison.delivery.repository.CollectionPeriodRepository;
 import java.math.BigDecimal;
 import java.sql.Date;
 import java.sql.ResultSet;
@@ -407,6 +408,10 @@ public class DailyWorkflowRepository {
                 source.packageId(), source.deliveryFeeAriary(), finalFeeAriary,
                 storedReason, overriddenAt, overriddenBy,
                 nextFeeVersion, source.version() + 1);
+    }
+
+    public boolean isCollectionClosed(LocalDate date) {
+        return CollectionPeriodRepository.isClosed(jdbcTemplate, date);
     }
 
     public boolean isAdmissionsClosed(LocalDate date) {

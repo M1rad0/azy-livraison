@@ -354,7 +354,7 @@ public class DailyWorkflowService {
                     "Choisissez une date après la journée d'origine et à partir d'aujourd'hui.");
         }
         clientClosures.assertClientOpenForMutation(targetDate, source.ownerAccountId());
-        if (repository.isAdmissionsClosed(targetDate)) {
+        if (repository.isAdmissionsClosed(targetDate) || repository.isCollectionClosed(targetDate)) {
             throw new DeliveryDateClosedException(targetDate);
         }
         SettingsSnapshot settings = repository.settings();
@@ -453,6 +453,10 @@ public class DailyWorkflowService {
             throw new DailyWorkflowNotFoundException("Ce colis est introuvable.");
         }
         requireVersion(expectedVersion, deliveryPackage.version(), "Le colis a été modifié entre-temps.");
+        if (requiredOwnerAccountId != null && repository.isCollectionClosed(deliveryPackage.requestedDate())
+                && deliveryPackage.requestKind() == DeliveryRequestKind.NORMAL) {
+            throw new DailyWorkflowConflictException("Les récupérations de cette journée sont terminées.");
+        }
         if (requiredOwnerAccountId != null && repository.hasRecordedPickup(packageId)) {
             throw new DailyWorkflowConflictException("Ce colis a déjà été récupéré.");
         }
