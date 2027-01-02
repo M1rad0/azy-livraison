@@ -30,7 +30,8 @@ public record DeliveryRequestResponse(
         List<DeliveryPackageResponse> packages,
         LocalTime pickupTime,
         String pickupContact,
-        String pickupNote) {
+        String pickupNote,
+        String sellerPageName) {
 
     public static DeliveryRequestResponse from(StoredDeliveryRequest request) {
         return from(request, false);
@@ -69,6 +70,6 @@ public record DeliveryRequestResponse(
                         .map(DeliveryPackageResponse::from)
                         .toList(), request.pickupTime(),
                 request.pickupContact() == null || request.pickupContact().isBlank()
-                        ? request.ownerPhone() : request.pickupContact(), request.pickupNote());
+                        ? request.ownerPhone() : request.pickupContact(), request.pickupNote(), request.sellerPageName());
     }
 }

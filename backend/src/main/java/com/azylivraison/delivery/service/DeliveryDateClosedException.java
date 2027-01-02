@@ -7,8 +7,7 @@ public class DeliveryDateClosedException extends RuntimeException {
     private final LocalDate requestedDate;
 
     public DeliveryDateClosedException(LocalDate requestedDate) {
-        super("Le plan du " + requestedDate
-                + " est déjà en préparation ou enregistré. Cette date n'accepte plus de colis.");
+        super("Les demandes du " + requestedDate + " sont fermées. Choisissez une autre date.");
         this.requestedDate = requestedDate;
     }
 

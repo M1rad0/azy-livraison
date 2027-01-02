@@ -1,3 +1,4 @@
+import { SellerName } from '../SellerFacebook'
 import { ContactLinks } from '../ParcelContacts'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { CalendarClock, CalendarDays, CheckCircle2, MapPin, PackageX, Pencil, RefreshCw, Search, X } from 'lucide-react'
@@ -248,7 +249,7 @@ export function AdminPostponedPackagesPanel({ accessToken, onChanged, couriers =
         <div className="admin-day-package-list" aria-busy={loading}>
           {loading && items.length === 0 ? <div className="admin-empty"><RefreshCw className="admin-spin" aria-hidden="true" /><strong>Chargement des colis reportés…</strong></div> : items.length === 0 ? <div className="admin-empty"><CalendarClock aria-hidden="true" /><strong>{appliedQuery ? 'Aucun colis pour cette recherche' : 'Aucun colis à reprogrammer'}</strong><span>Les colis reportés apparaîtront ici après clôture.</span></div> : items.map((item) => (
             <article className="admin-day-package admin-postponed-package" key={item.package.packageId}>
-              <div className="admin-day-package__identity"><span>{item.package.sequenceNumber}</span><div><small>{item.package.ownerDisplayName}{item.package.requestKind === 'EXPRESS' ? ' · Express' : ''}</small><strong>{item.package.recipientName}</strong><em><ContactLinks value={item.package.contact} /></em></div></div>
+              <div className="admin-day-package__identity"><span>{item.package.sequenceNumber}</span><div><small><SellerName name={item.package.ownerDisplayName} page={item.package.sellerPageName} />{item.package.requestKind === 'EXPRESS' ? ' · Express' : ''}</small><strong>{item.package.recipientName}</strong><em><ContactLinks value={item.package.contact} /></em></div></div>
               <div>
                 <small><CalendarDays aria-hidden="true" />Journée d’origine</small>
                 <strong>{formatDate(item.serviceDate)}</strong>

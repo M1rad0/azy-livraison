@@ -1,3 +1,4 @@
+import { SellerList, SellerName } from '../SellerFacebook'
 import { ContactLinks } from '../ParcelContacts'
 import { useEffect, useId, useMemo, useRef, useState, type DragEvent } from 'react'
 import { ArrowDown, ArrowUp, Check, Clock3, GripVertical, List, LoaderCircle, Map as MapIcon, Save, SlidersHorizontal, Trash2, Undo2, WandSparkles, X } from 'lucide-react'
@@ -294,7 +295,7 @@ export function ManualDispatchWorkspace({ accessToken, draft, onDraftChange, onF
       <button type="button" className="manual-card__main" onClick={() => setSelected(mapPickupSummary ? id : expanded ? undefined : id)} aria-expanded={showDetails}>
         {lane && <span className="manual-order">{index + 1}</span>}
         <span><strong>{title}</strong>{!pickup && <small>{place.title}</small>}{place.address && <small>{place.address}</small>}
-          <small>{pickup ? `${packages.length} colis · ${clients.join(', ')}` : pkg!.serviceClientName}</small>
+          <small>{pickup ? <>{packages.length} colis · <SellerList packages={packages} /></> : <SellerName name={pkg!.serviceClientName} page={pkg!.sellerPageName} />}</small>
           {collector && <small>{pkg?.heldByCourierId ? 'Déjà chez' : 'Récupération :'} {collector.name}</small>}</span><GripVertical aria-hidden="true" />
       </button>
       {showDetails && <div className="manual-card__details">{packages.map((p) => <div key={p.packageId}>
@@ -346,7 +347,7 @@ export function ManualDispatchWorkspace({ accessToken, draft, onDraftChange, onF
         const items = working.packages.filter((p) => packageCollector(working, p.packageId) === courier.courierId
           && (working.step !== 'COLLECTION' || p.heldByCourierId))
         return <section key={courier.courierId}><h3>{courier.name} <small>{items.length} colis</small></h3>
-          {items.length ? <ul>{items.map((p) => <li key={p.packageId}><strong>{p.recipientName}</strong><span>{locationLabel(p.destination)}</span><small>{p.serviceClientName}{p.heldByCourierId ? ' · déjà en possession' : ''}</small></li>)}</ul> : <p className="admin-muted">Aucun colis disponible</p>}</section>
+          {items.length ? <ul>{items.map((p) => <li key={p.packageId}><strong>{p.recipientName}</strong><span>{locationLabel(p.destination)}</span><small><SellerName name={p.serviceClientName} page={p.sellerPageName} />{p.heldByCourierId ? ' · déjà en possession' : ''}</small></li>)}</ul> : <p className="admin-muted">Aucun colis disponible</p>}</section>
       })}</div>
     </details>}
     {working.step === 'DELIVERY' && <section className="manual-load-shares" aria-labelledby={`${headingId}-loads`}>

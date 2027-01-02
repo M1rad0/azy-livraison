@@ -1,3 +1,4 @@
+import { SellerName } from '../SellerFacebook'
 import { ContactLinks } from '../ParcelContacts'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
@@ -486,7 +487,7 @@ export function AdminDailyOperationsPanel({
                   deliveryPackage.deliveryTimePreference)
                 return (
                 <article className={`admin-day-package${clientClosed ? ' is-client-closed' : ''}`} key={deliveryPackage.packageId}>
-                  <div className="admin-day-package__identity"><span>{deliveryPackage.sequenceNumber}</span><div><small>{deliveryPackage.ownerDisplayName}{clientClosed ? ' · compte clôturé' : ''}</small><strong>{deliveryPackage.recipientName}</strong><em><ContactLinks value={deliveryPackage.contact} /></em></div></div>
+                  <div className="admin-day-package__identity"><span>{deliveryPackage.sequenceNumber}</span><div><small><SellerName name={deliveryPackage.ownerDisplayName} page={deliveryPackage.sellerPageName} />{clientClosed ? ' · compte clôturé' : ''}</small><strong>{deliveryPackage.recipientName}</strong><em><ContactLinks value={deliveryPackage.contact} /></em></div></div>
                   <div>
                     <small>Livraison</small>
                     <strong><MapPin aria-hidden="true" />{destination.title}</strong>

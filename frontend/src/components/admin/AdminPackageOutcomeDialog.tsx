@@ -1,3 +1,4 @@
+import { SellerName } from '../SellerFacebook'
 import { useEffect, useState, type FormEvent } from 'react'
 import { Ban, CheckCircle2, ClockArrowUp, EyeOff, PackageX, X } from 'lucide-react'
 import type { Courier, DailyOperationPackage, DeliveryPackageOutcome } from '../../api/admin'
@@ -112,7 +113,7 @@ export function AdminPackageOutcomeDialog({
 
         <div className="admin-outcome-dialog__body">
           <div className="admin-outcome-package-summary">
-            <div><small>Compte client</small><strong>{deliveryPackage.ownerDisplayName}</strong></div>
+            <div><small>Compte client</small><strong><SellerName name={deliveryPackage.ownerDisplayName} page={deliveryPackage.sellerPageName} /></strong></div>
             <div><small>Montant prévu</small><strong>{formatAriary(deliveryPackage.amountToCollectAriary)}</strong></div>
             <div><small>Frais de livraison</small><strong>{formatAriary(applicableFee)}</strong></div>
           </div>

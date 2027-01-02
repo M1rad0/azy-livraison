@@ -1,14 +1,35 @@
+import { Fragment } from 'react'
+
 type Facebook = { facebookName?: string | null; facebookUrl?: string | null }
+
+function FacebookIcon() {
+  return <svg className="seller-facebook-icon" width="16" height="16" viewBox="0 0 512 512" aria-label="Facebook" role="img">
+    <path fill="currentColor" fillRule="evenodd" d="M480,257.35c0-123.7-100.3-224-224-224s-224,100.3-224,224c0,111.8,81.9,204.47,189,221.29V322.12H164.11V257.35H221V208c0-56.13,33.45-87.16,84.61-87.16,24.51,0,50.15,4.38,50.15,4.38v55.13H327.5c-27.81,0-36.51,17.26-36.51,35v42h62.12l-9.92,64.77H291V478.66C398.1,461.85,480,369.18,480,257.35Z" />
+  </svg>
+}
+
+export function SellerName({ name, page }: { name: string; page?: string | null }) {
+  if (!page?.trim()) return <>{name}</>
+  const prefix = page + ' · '
+  const account = name.startsWith(prefix) ? name.slice(prefix.length) : name
+  return <><SellerFacebook seller={{ facebookName: page }} />{account && account !== page && ' · ' + account}</>
+}
+
+export function SellerList({ packages, separator = ', ' }: {
+  packages: { serviceClientName: string; sellerPageName?: string | null }[]; separator?: string
+}) {
+  const sellers = new Map(packages.map(item => [item.serviceClientName, item.sellerPageName]))
+  return <>{Array.from(sellers, ([name, page], i) => <Fragment key={name}>
+    {i > 0 && separator}<SellerName name={name} page={page} />
+  </Fragment>)}</>
+}
 
 export function SellerFacebook({ seller, showLinkOnly = false }: { seller: Facebook; showLinkOnly?: boolean }) {
   const name = seller.facebookName?.trim()
   const url = seller.facebookUrl?.trim()
   if (!name && !(showLinkOnly && url)) return null
   const content = <>
-    <svg width="16" height="16" viewBox="0 0 16 16" aria-label="Facebook" role="img">
-      <circle cx="8" cy="8" r="8" fill="#1877f2" />
-      <path fill="white" d="M9.2 16V9.8h2.1l.32-2.4H9.2V5.9c0-.72.22-1.18 1.25-1.18h1.27V2.6c-.35-.06-1.09-.14-1.87-.14-1.95 0-3.22 1.2-3.22 3.32V7.4H4.5v2.4h2.13V16Z" />
-    </svg>
+    <FacebookIcon />
     {name || 'Page Facebook'}
   </>
   return url && /^https:\/\/(?:(?:www|m|web)\.)?facebook\.com\//i.test(url)

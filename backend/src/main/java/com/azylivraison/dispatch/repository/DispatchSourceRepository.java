@@ -24,7 +24,7 @@ public class DispatchSourceRepository {
                    p.delivery_request_id,
                    dr.owner_account_id,
                    CASE WHEN NULLIF(page.facebook_name, '') IS NULL THEN a.display_name
-                        ELSE CONCAT(page.facebook_name, ' · ', a.display_name) END AS service_client_name,
+                        ELSE CONCAT(page.facebook_name, ' · ', a.display_name) END AS service_client_name, page.facebook_name,
                    dr.requested_date,
                    dr.pickup_label, dr.pickup_query,
                    dr.pickup_latitude, dr.pickup_longitude,
@@ -69,6 +69,17 @@ public class DispatchSourceRepository {
         jdbcTemplate.getJdbcTemplate().queryForObject("""
                 SELECT id FROM operational_settings WHERE id = 1 FOR UPDATE
                 """, Integer.class);
+    }
+
+    public boolean hasUnresolvedCollections(LocalDate date) {
+        return com.azylivraison.delivery.repository.CollectionPeriodRepository.isClosed(jdbcTemplate.getJdbcTemplate(), date)
+                && Boolean.TRUE.equals(jdbcTemplate.queryForObject("""
+                    SELECT EXISTS (SELECT 1 FROM delivery_package p
+                        JOIN delivery_request r ON r.id = p.delivery_request_id
+                        WHERE r.requested_date = :date AND r.request_kind = 'NORMAL'
+                          AND r.cancelled_before_processing_at IS NULL AND p.cancelled_before_processing_at IS NULL
+                          AND p.status = 'PENDING' AND p.final_outcome IS NULL AND p.held_by_courier_id IS NULL)
+                    """, new MapSqlParameterSource("date", date), Boolean.class));
     }
 
     public List<DispatchSourcePackage> findPending(LocalDate serviceDate) {
@@ -216,7 +227,8 @@ public class DispatchSourceRepository {
                 resultSet.getObject("pickup_time", java.time.LocalTime.class), resultSet.getString("pickup_contact"),
                 resultSet.getString("pickup_note"), resultSet.getString("delivery_comment"), resultSet.getString("package_content"),
                 resultSet.getString("final_outcome") == null ? null
-                        : com.azylivraison.delivery.domain.DeliveryPackageOutcome.valueOf(resultSet.getString("final_outcome")));
+                        : com.azylivraison.delivery.domain.DeliveryPackageOutcome.valueOf(resultSet.getString("final_outcome")),
+                resultSet.getString("facebook_name"));
     }
 
     private Long nullableLong(ResultSet resultSet, String column) throws SQLException {

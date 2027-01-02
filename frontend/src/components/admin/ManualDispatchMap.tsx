@@ -1,3 +1,4 @@
+import { SellerList, SellerName } from '../SellerFacebook'
 import { formatContacts } from '../../parcelContacts'
 import { useEffect, useMemo } from 'react'
 import { CircleMarker, MapContainer, Popup, TileLayer, Tooltip, useMap } from 'react-leaflet'
@@ -39,15 +40,15 @@ export function ManualDispatchMap({ draft, phase, selectedId, onSelect }: {
   const points = phase === 'COLLECTION'
     ? draft.pickups.map((p) => {
       const place = dispatchPlace(p.location)
-      const sellers = [...new Set(draft.packages.filter((pkg) => p.packageIds.includes(pkg.packageId)).map((pkg) => pkg.serviceClientName))]
+      const sellers = draft.packages.filter((pkg) => p.packageIds.includes(pkg.packageId))
       return { id: p.id, location: p.location, title: place.title, address: place.address,
         courierId: draft.collections.find((c) => c.pickupId === p.id)?.courierId,
-        details: [sellers.join(', '), `${p.packageIds.length} colis`].filter(Boolean) }
+        details: [<SellerList key="sellers" packages={sellers} />, `${p.packageIds.length} colis`].filter(Boolean) }
     })
     : draft.packages.map((p) => ({ id: p.packageId, location: p.destination, title: dispatchPlace(p.destination).title,
       address: dispatchPlace(p.destination).address,
       courierId: draft.deliveries.find((d) => d.packageId === p.packageId)?.courierId,
-      details: [p.recipientName, p.serviceClientName, formatContacts(p.contact ?? ''), formatOneHourWindow(p.desiredDeliveryTime, p.desiredDeliveryEndTime, undefined, p.deliveryTimePreference) ? `Créneau : ${formatOneHourWindow(p.desiredDeliveryTime, p.desiredDeliveryEndTime, undefined, p.deliveryTimePreference)}` : ''].filter(Boolean) }))
+      details: [p.recipientName, <SellerName key="seller" name={p.serviceClientName} page={p.sellerPageName} />, formatContacts(p.contact ?? ''), formatOneHourWindow(p.desiredDeliveryTime, p.desiredDeliveryEndTime, undefined, p.deliveryTimePreference) ? `Créneau : ${formatOneHourWindow(p.desiredDeliveryTime, p.desiredDeliveryEndTime, undefined, p.deliveryTimePreference)}` : ''].filter(Boolean) }))
   // Colocated packages remain independently selectable inside a shared popup.
   const groups = new Map<string, typeof points>()
   for (const point of points) {
@@ -82,7 +83,7 @@ export function ManualDispatchMap({ draft, phase, selectedId, onSelect }: {
             radius={group.some((p) => p.id === selectedId) ? 12 : 9}
             pathOptions={{ color: group.some((p) => p.id === selectedId) ? '#102f46' : '#fff', fillColor: color, fillOpacity: 0.95, weight: 3 }}
             eventHandlers={{ click: () => onSelect(group[0].id) }}>
-            <Tooltip direction="top"><strong>{group[0].title}</strong>{group[0].address && <><br />{group[0].address}</>}<br />{group.length > 1 ? `${group.length} ${phase === 'COLLECTION' ? 'points' : 'colis'} à cet endroit` : group[0].details.slice(0, 2).join(' · ')}
+            <Tooltip direction="top"><strong>{group[0].title}</strong>{group[0].address && <><br />{group[0].address}</>}<br />{group.length > 1 ? `${group.length} ${phase === 'COLLECTION' ? 'points' : 'colis'} à cet endroit` : <>{group[0].details[0]} · {group[0].details[1]}</>}
               {phase === 'DELIVERY' && <><br />{group[0].courierId ? names.get(group[0].courierId) : 'Non affecté'}</>}</Tooltip>
             <Popup minWidth={220} maxWidth={320}>
               <div className="manual-dispatch-map__popup">

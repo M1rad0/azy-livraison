@@ -46,6 +46,7 @@ export interface BriefingReturn {
   holderCourierName?: string
   ownerAccountId: string
   sellerName: string
+  sellerPageName?: string | null
   sellerContact?: string | null
   pickup: ManualPackage['pickup']
   recipientName?: string

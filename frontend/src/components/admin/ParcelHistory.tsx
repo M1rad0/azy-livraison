@@ -1,3 +1,4 @@
+import { SellerName } from '../SellerFacebook'
 import { ContactLinks } from '../ParcelContacts'
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import { ChevronDown, Package, PackageSearch, Search, Zap } from 'lucide-react'
@@ -157,7 +158,7 @@ export function ParcelHistory({ accessToken }: { accessToken: string }) {
             </span>
             <strong>{formatDate(p.serviceDate)}</strong>
           </span>
-          <span><small>Retrait · {p.seller}</small><strong>{p.pickup}</strong>{p.pickupTime?.slice(0, 5)} <ContactLinks value={p.pickupContact} /></span>
+          <span><small>Retrait · <SellerName name={p.seller} page={p.sellerPageName} /></small><strong>{p.pickup}</strong>{p.pickupTime?.slice(0, 5)} <ContactLinks value={p.pickupContact} /></span>
           <span><small>Livraison · {p.recipient}</small><strong>{p.destination}</strong><ContactLinks value={p.contact} /></span>
           <span>
             <span className={`admin-outcome-chip is-${p.status.toLowerCase()}`}>{labels[p.status] ?? p.status}</span>

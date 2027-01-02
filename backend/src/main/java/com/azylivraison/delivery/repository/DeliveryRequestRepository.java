@@ -33,7 +33,7 @@ import org.springframework.stereotype.Repository;
 public class DeliveryRequestRepository {
 
     private static final String REQUEST_SELECT = """
-            SELECT dr.*, CASE WHEN NULLIF(page.facebook_name, '') IS NULL THEN aa.display_name
+            SELECT dr.*, page.facebook_name AS seller_page_name, CASE WHEN NULLIF(page.facebook_name, '') IS NULL THEN aa.display_name
                    ELSE CONCAT(page.facebook_name, ' · ', aa.display_name) END AS owner_display_name, aa.phone AS owner_phone
             FROM delivery_request dr
             JOIN app_account aa ON aa.id = dr.owner_account_id
@@ -117,6 +117,7 @@ public class DeliveryRequestRepository {
 
     /** A draft may keep admissions reserved, but is not a validated daily dispatch. */
     public boolean isDateAvailableForReschedule(LocalDate date) {
+        if (CollectionPeriodRepository.isClosed(jdbcTemplate, date)) return false;
         Integer count = jdbcTemplate.queryForObject("""
                 SELECT COUNT(*) FROM delivery_operation_day activity_day
                 WHERE activity_day.service_date = ? AND (
@@ -271,6 +272,7 @@ public class DeliveryRequestRepository {
     }
 
     public boolean isDateClosedForAdmissions(LocalDate date) {
+        if (CollectionPeriodRepository.isClosed(jdbcTemplate, date)) return true;
         Integer count = jdbcTemplate.queryForObject("""
                 SELECT COUNT(*)
                 FROM delivery_operation_day
@@ -647,7 +649,7 @@ public class DeliveryRequestRepository {
                             request.capacityRequestedSnapshot(), request.capacityProjectedSnapshot(),
                             request.capacityOverflowWarning(), request.capacityOverflowAccepted(), effectiveStatus,
                             request.version(), request.createdAt(), request.updatedAt(), packages,
-                            request.pickupTime(), request.pickupContact(), request.pickupNote());
+                            request.pickupTime(), request.pickupContact(), request.pickupNote(), request.sellerPageName());
                 })
                 .toList();
     }
@@ -669,7 +671,11 @@ public class DeliveryRequestRepository {
                             AND NOT EXISTS (SELECT 1 FROM dispatch_plan plan
                                 WHERE plan.service_date = dr.requested_date
                                   AND plan.status IN ('READY', 'READY_WITH_WARNINGS') AND plan.lifecycle_status = 'ACTIVE')))
-                    ) AS can_edit
+                    ) AS can_edit,
+                    (dr.request_kind = 'NORMAL' AND COALESCE((
+                        SELECT e.closed FROM delivery_collection_period_event e
+                        WHERE e.service_date = dr.requested_date ORDER BY e.revision DESC LIMIT 1
+                    ), FALSE)) AS collection_closed
                 FROM delivery_package dp JOIN delivery_request dr ON dr.id = dp.delivery_request_id
                 WHERE delivery_request_id = ? AND dp.cancelled_before_processing_at IS NULL
                 ORDER BY dp.sequence_number
@@ -705,7 +711,7 @@ public class DeliveryRequestRepository {
                 resultSet.getTimestamp("created_at").toInstant(),
                 resultSet.getTimestamp("updated_at").toInstant(),
                 List.of(), resultSet.getObject("pickup_time", java.time.LocalTime.class),
-                resultSet.getString("pickup_contact"), resultSet.getString("pickup_note"));
+                resultSet.getString("pickup_contact"), resultSet.getString("pickup_note"), resultSet.getString("seller_page_name"));
     }
 
     private StoredDeliveryPackage mapPackage(ResultSet resultSet, int rowNumber) throws SQLException {
@@ -768,7 +774,7 @@ public class DeliveryRequestRepository {
                 resultSet.getBoolean("can_edit"),
                 resultSet.getBoolean("collect_delivery_fee_from_seller"),
                 resultSet.getString("delivery_comment"), resultSet.getString("package_content"),
-                resultSet.getTimestamp("collected_at") != null);
+                resultSet.getTimestamp("collected_at") != null, resultSet.getBoolean("collection_closed"));
     }
 
     private Long nullableLong(ResultSet resultSet, String column) throws SQLException {
