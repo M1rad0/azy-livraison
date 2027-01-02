@@ -27,7 +27,7 @@ public class AdminPackageHistoryController {
     }
 
     public record Parcel(UUID id, LocalDate serviceDate, Instant createdAt, String kind,
-            String seller, String pickup, String pickupAddress, LocalTime pickupTime, String pickupContact,
+            String seller, String sellerPageName, String pickup, String pickupAddress, LocalTime pickupTime, String pickupContact,
             String pickupNote, String recipient, String contact, String destination, String destinationAddress,
             String comment, String packageContent, String courier, String status, long amount) {}
     public record Page(List<Parcel> items, long totalElements, int page, int size, long totalPages) {}
@@ -62,7 +62,7 @@ public class AdminPackageHistoryController {
             """;
     private static final String SELECT = """
             SELECT p.id, COALESCE(plan.service_date, r.requested_date) AS activity_date, p.created_at,
-                   r.request_kind, CASE WHEN NULLIF(profile.facebook_name, '') IS NULL THEN a.display_name
+                   r.request_kind, profile.facebook_name, CASE WHEN NULLIF(profile.facebook_name, '') IS NULL THEN a.display_name
                        ELSE CONCAT(profile.facebook_name, ' · ', a.display_name) END AS display_name, r.pickup_label, r.pickup_query, r.pickup_time,
                    COALESCE(NULLIF(r.pickup_contact, ''), a.phone) AS pickup_phone, r.pickup_note,
                    p.recipient_name, p.contact, p.destination_label, p.destination_query, p.delivery_comment, p.package_content,
@@ -100,7 +100,7 @@ public class AdminPackageHistoryController {
         List<Parcel> items = offset >= count ? List.of() : jdbc.query(SELECT + source
                 + " ORDER BY activity_date DESC, p.created_at DESC, p.id DESC LIMIT ? OFFSET ?", (rs, row) ->
                 new Parcel(rs.getObject("id", UUID.class), rs.getObject("activity_date", LocalDate.class),
-                        rs.getTimestamp("created_at").toInstant(), rs.getString("request_kind"), rs.getString("display_name"),
+                        rs.getTimestamp("created_at").toInstant(), rs.getString("request_kind"), rs.getString("display_name"), rs.getString("facebook_name"),
                         rs.getString("pickup_label"), rs.getString("pickup_query"), rs.getObject("pickup_time", LocalTime.class),
                         rs.getString("pickup_phone"), rs.getString("pickup_note"), rs.getString("recipient_name"),
                         rs.getString("contact"), rs.getString("destination_label"), rs.getString("destination_query"),

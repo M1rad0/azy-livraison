@@ -24,7 +24,7 @@ public class DispatchSourceRepository {
                    p.delivery_request_id,
                    dr.owner_account_id,
                    CASE WHEN NULLIF(page.facebook_name, '') IS NULL THEN a.display_name
-                        ELSE CONCAT(page.facebook_name, ' · ', a.display_name) END AS service_client_name,
+                        ELSE CONCAT(page.facebook_name, ' · ', a.display_name) END AS service_client_name, page.facebook_name,
                    dr.requested_date,
                    dr.pickup_label, dr.pickup_query,
                    dr.pickup_latitude, dr.pickup_longitude,
@@ -227,7 +227,8 @@ public class DispatchSourceRepository {
                 resultSet.getObject("pickup_time", java.time.LocalTime.class), resultSet.getString("pickup_contact"),
                 resultSet.getString("pickup_note"), resultSet.getString("delivery_comment"), resultSet.getString("package_content"),
                 resultSet.getString("final_outcome") == null ? null
-                        : com.azylivraison.delivery.domain.DeliveryPackageOutcome.valueOf(resultSet.getString("final_outcome")));
+                        : com.azylivraison.delivery.domain.DeliveryPackageOutcome.valueOf(resultSet.getString("final_outcome")),
+                resultSet.getString("facebook_name"));
     }
 
     private Long nullableLong(ResultSet resultSet, String column) throws SQLException {

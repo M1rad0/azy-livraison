@@ -17,7 +17,7 @@ public class CollectionPeriodRepository {
     }
 
     public record Period(long revision, boolean closed, Instant changedAt, String changedBy) {}
-    public record Parcel(UUID id, long version, UUID requestId, String seller, String pickup,
+    public record Parcel(UUID id, long version, UUID requestId, String seller, String sellerPageName, String pickup,
             String pickupContact, String pickupTime, String pickupNote, String recipient, String destination,
             String content, UUID holderId, String holder, Instant collectedAt, boolean editable) {}
 
@@ -48,7 +48,7 @@ public class CollectionPeriodRepository {
 
     public List<Parcel> parcels(LocalDate date) {
         return jdbc.query("""
-                SELECT p.id, p.version, r.id request_id, r.pickup_label, r.pickup_time, r.pickup_note,
+                SELECT p.id, p.version, r.id request_id, profile.facebook_name, r.pickup_label, r.pickup_time, r.pickup_note,
                        COALESCE(NULLIF(r.pickup_contact, ''), a.phone) pickup_contact,
                        CASE WHEN NULLIF(profile.facebook_name, '') IS NULL THEN a.display_name
                             ELSE CONCAT(profile.facebook_name, ' · ', a.display_name) END seller,
@@ -69,7 +69,7 @@ public class CollectionPeriodRepository {
                 """, (rs, i) -> {
             Timestamp collected = rs.getTimestamp("collected_at");
             return new Parcel(rs.getObject("id", UUID.class), rs.getLong("version"),
-                    rs.getObject("request_id", UUID.class), rs.getString("seller"), rs.getString("pickup_label"),
+                    rs.getObject("request_id", UUID.class), rs.getString("seller"), rs.getString("facebook_name"), rs.getString("pickup_label"),
                     rs.getString("pickup_contact"), rs.getString("pickup_time"), rs.getString("pickup_note"),
                     rs.getString("recipient_name"), rs.getString("destination_label"), rs.getString("package_content"),
                     rs.getObject("held_by_courier_id", UUID.class), rs.getString("holder"),

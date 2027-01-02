@@ -128,6 +128,7 @@ public record DailyOperationResponse(
             UUID deliveryRequestId,
             UUID ownerAccountId,
             String ownerDisplayName,
+            String sellerPageName,
             String ownerPhone,
             DeliveryRequestKind requestKind,
             LocalDate requestedDate,
@@ -184,6 +185,7 @@ public record DailyOperationResponse(
                     deliveryPackage.packageId(), deliveryPackage.deliveryRequestId(),
                     deliveryPackage.ownerAccountId(), deliveryPackage.sellerPageName() == null ? deliveryPackage.ownerDisplayName()
                             : deliveryPackage.sellerPageName() + " · " + deliveryPackage.ownerDisplayName(),
+                    deliveryPackage.sellerPageName(),
                     deliveryPackage.ownerPhone(), deliveryPackage.requestKind(), deliveryPackage.requestedDate(),
                     LocationResponse.from(deliveryPackage.pickup()), deliveryPackage.sequenceNumber(),
                     deliveryPackage.recipientName(), deliveryPackage.faritra(),

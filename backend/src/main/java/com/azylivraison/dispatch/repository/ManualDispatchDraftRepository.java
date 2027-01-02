@@ -64,7 +64,16 @@ public class ManualDispatchDraftRepository {
         if ("DRAFT".equals(draft.status())) {
             java.util.Map<UUID, Long> legacyFees = new java.util.HashMap<>();
             java.util.Map<UUID, PickupMetadata> legacyMetadata = new java.util.HashMap<>();
+            java.util.Map<UUID, String> legacyPages = new java.util.HashMap<>();
             for (var item : tree.path("packages")) {
+                if (!item.has("sellerPageName") && item.hasNonNull("ownerAccountId")) {
+                    UUID owner = UUID.fromString(item.path("ownerAccountId").asText());
+                    if (!legacyPages.containsKey(owner)) {
+                        String page = jdbc.queryForObject("SELECT MAX(facebook_name) FROM client_profile WHERE account_id = ?",
+                                String.class, owner);
+                        legacyPages.put(owner, page);
+                    }
+                }
                 // Only enrich the new field when absent in pre-upgrade drafts. Explicit
                 // nulls and every historical business input remain optimistically checked.
                 if (!item.has("finalDeliveryFeeAriary")) {
@@ -86,7 +95,7 @@ public class ManualDispatchDraftRepository {
                             .stream().findFirst().ifPresent(value -> legacyMetadata.put(packageId,value));
                 }
             }
-            if (!legacyFees.isEmpty() || !legacyMetadata.isEmpty()) {
+            if (!legacyFees.isEmpty() || !legacyMetadata.isEmpty() || !legacyPages.isEmpty()) {
                 var packages = draft.packages().stream().map(p -> {
                     PickupMetadata metadata = legacyMetadata.get(p.packageId());
                     return new DispatchSourcePackage(p.packageId(), p.deliveryRequestId(), p.ownerAccountId(),
@@ -98,7 +107,8 @@ public class ManualDispatchDraftRepository {
                                 p.heldByCourierId(), metadata == null ? p.pickupTime() : metadata.time(),
                                 metadata == null ? p.pickupContact() : metadata.contact(),
                                 metadata == null ? p.pickupNote() : metadata.note(),
-                                metadata == null ? p.deliveryComment() : metadata.comment(), p.packageContent(), p.finalOutcome());
+                                metadata == null ? p.deliveryComment() : metadata.comment(), p.packageContent(), p.finalOutcome(),
+                                legacyPages.getOrDefault(p.ownerAccountId(), p.sellerPageName()));
                 }).toList();
                 return new ManualDispatchDraft(draft.id(), draft.serviceDate(), draft.version(), draft.status(), draft.step(),
                         draft.hub(), draft.couriers(), packages, draft.pickups(), draft.collections(), draft.deliveries(), draft.finalPlanId(),

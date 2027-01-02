@@ -31,7 +31,7 @@ public class PendingReturnBriefingController {
         var parameters = new java.util.ArrayList<Object>(active);
         parameters.add(java.sql.Date.valueOf(draft.serviceDate()));
         return jdbc.query("""
-                SELECT p.id, dr.owner_account_id, CASE WHEN NULLIF(page.facebook_name, '') IS NULL THEN seller.display_name
+                SELECT p.id, dr.owner_account_id, page.facebook_name, CASE WHEN NULLIF(page.facebook_name, '') IS NULL THEN seller.display_name
                         ELSE CONCAT(page.facebook_name, ' · ', seller.display_name) END AS seller_name,
                     COALESCE(NULLIF(dr.pickup_contact, ''), seller.phone) AS seller_contact,
                     dr.pickup_label, dr.pickup_query, dr.pickup_latitude, dr.pickup_longitude,
@@ -63,7 +63,7 @@ public class PendingReturnBriefingController {
                 ORDER BY dr.requested_date, dr.created_at, p.sequence_number
                 """.formatted(holderParameters), (rs, row) -> new PendingReturn(rs.getObject("id", UUID.class), rs.getObject("holder_id", UUID.class),
                 rs.getString("holder_name"), rs.getObject("owner_account_id", UUID.class),
-                rs.getString("seller_name"), rs.getString("seller_contact"),
+                rs.getString("seller_name"), rs.getString("facebook_name"), rs.getString("seller_contact"),
                 LocationResponse.from(new ConfirmedLocation(rs.getString("pickup_label"), rs.getString("pickup_query"),
                         rs.getDouble("pickup_latitude"), rs.getDouble("pickup_longitude"))),
                 rs.getString("recipient_name"),
@@ -74,7 +74,7 @@ public class PendingReturnBriefingController {
     }
 
     public record PendingReturn(UUID packageId, UUID holderCourierId, String holderCourierName,
-            UUID ownerAccountId, String sellerName, String sellerContact, LocationResponse pickup,
+            UUID ownerAccountId, String sellerName, String sellerPageName, String sellerContact, LocationResponse pickup,
             String recipientName, LocationResponse destination, String contact,
             LocalTime pickupTime, String pickupContact, String pickupNote, String deliveryComment) { }
 }

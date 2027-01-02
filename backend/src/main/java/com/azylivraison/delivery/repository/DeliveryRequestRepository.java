@@ -33,7 +33,7 @@ import org.springframework.stereotype.Repository;
 public class DeliveryRequestRepository {
 
     private static final String REQUEST_SELECT = """
-            SELECT dr.*, CASE WHEN NULLIF(page.facebook_name, '') IS NULL THEN aa.display_name
+            SELECT dr.*, page.facebook_name AS seller_page_name, CASE WHEN NULLIF(page.facebook_name, '') IS NULL THEN aa.display_name
                    ELSE CONCAT(page.facebook_name, ' · ', aa.display_name) END AS owner_display_name, aa.phone AS owner_phone
             FROM delivery_request dr
             JOIN app_account aa ON aa.id = dr.owner_account_id
@@ -649,7 +649,7 @@ public class DeliveryRequestRepository {
                             request.capacityRequestedSnapshot(), request.capacityProjectedSnapshot(),
                             request.capacityOverflowWarning(), request.capacityOverflowAccepted(), effectiveStatus,
                             request.version(), request.createdAt(), request.updatedAt(), packages,
-                            request.pickupTime(), request.pickupContact(), request.pickupNote());
+                            request.pickupTime(), request.pickupContact(), request.pickupNote(), request.sellerPageName());
                 })
                 .toList();
     }
@@ -711,7 +711,7 @@ public class DeliveryRequestRepository {
                 resultSet.getTimestamp("created_at").toInstant(),
                 resultSet.getTimestamp("updated_at").toInstant(),
                 List.of(), resultSet.getObject("pickup_time", java.time.LocalTime.class),
-                resultSet.getString("pickup_contact"), resultSet.getString("pickup_note"));
+                resultSet.getString("pickup_contact"), resultSet.getString("pickup_note"), resultSet.getString("seller_page_name"));
     }
 
     private StoredDeliveryPackage mapPackage(ResultSet resultSet, int rowNumber) throws SQLException {

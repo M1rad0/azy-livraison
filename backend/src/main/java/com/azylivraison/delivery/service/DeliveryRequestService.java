@@ -153,7 +153,7 @@ public class DeliveryRequestService {
                 now,
                 now,
                 packages, input.pickupTime(), normalizeNullable(input.pickupContact()),
-                normalizeNullable(input.pickupNote()));
+                normalizeNullable(input.pickupNote()), null);
         repository.insert(deliveryRequest, actorAccountId);
         packages.stream().filter(item -> item.deliveryFeeOverriddenAt() != null)
                 .forEach(item -> repository.recordManualDeliveryFeeChange(null, item, actorAccountId, now));
@@ -295,7 +295,7 @@ public class DeliveryRequestService {
                     targetId, source.ownerAccountId(), null, null, DeliveryRequestKind.NORMAL, null, actorId,
                     source.requestedDate(), location(input.pickup()), settings.dailyPackageLimit(),
                     allocated - 1, 1, allocated, false, false, DeliveryRequestStatus.PENDING, 0, now, now,
-                    List.of(), input.pickupTime(), normalizeNullable(input.pickupContact()), normalizeNullable(input.pickupNote()));
+                    List.of(), input.pickupTime(), normalizeNullable(input.pickupContact()), normalizeNullable(input.pickupNote()), null);
             repository.insertRequestHeader(target, actorId);
         } else {
             targetId = input.targetRequestId();
@@ -515,7 +515,7 @@ public class DeliveryRequestService {
                 newRequestId, request.ownerAccountId(), null, null, DeliveryRequestKind.NORMAL, null, actorId, target,
                 input.pickup() == null ? request.pickup() : location(input.pickup()),
                 settings.dailyPackageLimit(), current, 1, projected, false, false, DeliveryRequestStatus.PENDING,
-                0, now, now, List.of(clone), request.pickupTime(), request.pickupContact(), request.pickupNote());
+                0, now, now, List.of(clone), request.pickupTime(), request.pickupContact(), request.pickupNote(), request.sellerPageName());
         repository.insert(rescheduled, actorId);
         repository.copyParcelCustody(source.id(), newPackageId);
         repository.retireRescheduledPackage(source, newRequestId, newPackageId, target, actorId, now);
