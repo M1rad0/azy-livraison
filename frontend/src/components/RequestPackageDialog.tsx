@@ -1,3 +1,4 @@
+import { SellerName } from './SellerFacebook'
 import { useCallback, useEffect, useId, useState, type ComponentProps } from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowRightLeft, LoaderCircle, MapPin, PackagePlus, X } from 'lucide-react'
@@ -48,7 +49,7 @@ export function RequestPackageDialog(props: Props) {
     geocodingClientAccountId={administration ? request.ownerAccountId : undefined}
     allowManualFee={administration} quotePrice={administration ? quotePrice : undefined}
     headerContent={<p className="request-package-context"><MapPin aria-hidden="true" />
-      {request.ownerDisplayName} · {pickupLabel(request)} · {formatDate(request.requestedDate)}
+      <SellerName name={request.ownerDisplayName} page={request.sellerPageName} /> · {pickupLabel(request)} · {formatDate(request.requestedDate)}
     </p>}
     onClose={onClose} onSave={async (draft) => {
       const add = administration ? addAdminDeliveryPackage : addDeliveryPackage
@@ -135,7 +136,7 @@ function MovePackageDialog({ context: { request }, item, accessToken, administra
         </header>
         <fieldset className="client-package-dialog__body client-package-dialog__fields" disabled={saving}>
           <p className="request-package-context"><MapPin aria-hidden="true" />
-            {request.ownerDisplayName} · Retrait actuel : {pickupLabel(request)}
+            <SellerName name={request.ownerDisplayName} page={request.sellerPageName} /> · Retrait actuel : {pickupLabel(request)}
           </p>
           <p className="request-move-description">Choisissez le nouveau retrait du colis de <strong>{item.recipientName}</strong>.
             {request.packages.length === 1 ? ' C’est le dernier colis : la demande d’origine disparaîtra de la liste.'

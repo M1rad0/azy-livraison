@@ -37,6 +37,26 @@ function setup(overrides: Partial<Parameters<typeof AdminQueuePanel>[0]> = {}) {
 describe('AdminQueuePanel action layout', () => {
   afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
+  it('distingue la page du nom du compte et empile les contacts du retrait et du destinataire', () => {
+    setup({ requests: [{ ...request, ownerDisplayName: 'Mode · Tana · Boutique Miora',
+      sellerPageName: 'Mode · Tana', pickupContact: '0340000001|0320000002',
+      packages: [{ ...request.packages[0], contact: '0330000003|0380000004' }] }] })
+    const icon = screen.getByRole('img', { name: 'Facebook' })
+    expect(icon.parentElement).toHaveTextContent('Mode · Tana')
+    expect(icon.closest('strong')?.textContent).toBe('Mode · Tana · Boutique Miora')
+    const calls = screen.getAllByRole('link', { name: /Appeler le/ })
+    expect(calls.map(link => link.getAttribute('href'))).toEqual([
+      'tel:0340000001', 'tel:0320000002', 'tel:0330000003', 'tel:0380000004',
+    ])
+    for (const link of calls) expect(link.parentElement).toHaveClass('parcel-contact-stack')
+  })
+
+  it('ne marque pas un nom de compte ordinaire comme page Facebook', () => {
+    setup({ requests: [{ ...request, ownerDisplayName: 'Test · Boutique' }] })
+    expect(screen.queryByRole('img', { name: 'Facebook' })).toBeNull()
+    expect(screen.getByText('Test · Boutique')).toBeVisible()
+  })
+
   it('places package actions after all information columns', () => {
     setup()
     const table = screen.getByRole('table', { name: 'Colis de Boutique Miora' })

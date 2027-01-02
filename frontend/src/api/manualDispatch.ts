@@ -20,6 +20,7 @@ export interface ManualPackage {
   deliveryRequestId: string
   ownerAccountId: string
   serviceClientName: string
+  sellerPageName?: string | null
   requestedDate: string
   pickup: ConfirmedLocation
   pickupTime?: string | null
@@ -50,6 +51,7 @@ export interface ManualPendingReturn {
   holderCourierName: string
   ownerAccountId: string
   sellerName: string
+  sellerPageName?: string | null
   sellerContact?: string | null
   pickup: ConfirmedLocation
   destination: ConfirmedLocation

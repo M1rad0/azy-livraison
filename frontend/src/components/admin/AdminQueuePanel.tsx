@@ -1,3 +1,4 @@
+import { SellerName } from '../SellerFacebook'
 import { ContactLinks } from '../ParcelContacts'
 import { useEffect, useState, type FormEvent } from 'react'
 import {
@@ -207,8 +208,8 @@ export function AdminQueuePanel({
                     <span aria-hidden="true"><UserRound /></span>
                     <div>
                       <small>Compte client</small>
-                      <strong>{request.ownerDisplayName}</strong>
-                      <span><Phone aria-hidden="true" />{request.ownerPhone || 'Contact non renseigné'}</span>
+                      <strong><SellerName name={request.ownerDisplayName} page={request.sellerPageName} /></strong>
+                      <span><Phone aria-hidden="true" />{request.ownerPhone ? <ContactLinks stacked value={request.ownerPhone} /> : 'Contact non renseigné'}</span>
                     </div>
                   </div>
                   <div className="admin-request-card__meta">
@@ -224,7 +225,7 @@ export function AdminQueuePanel({
                 <div className="admin-pickup-summary">
                   <MapPin aria-hidden="true" />
                   <div><small>Point de retrait{request.pickupTime ? ` · ${request.pickupTime.slice(0, 5)}` : ''}</small><strong>{locationLabel(request.pickup)}</strong>
-                    {request.pickupContact && <small><ContactLinks value={request.pickupContact} /></small>}{request.pickupNote && <small>{request.pickupNote}</small>}</div>
+                    {request.pickupContact && <small><ContactLinks stacked value={request.pickupContact} /></small>}{request.pickupNote && <small>{request.pickupNote}</small>}</div>
                   {accessToken && <Button tone="admin" variant="secondary" size="small" onClick={() => setPickupToEdit(request)}><Pencil aria-hidden="true" />Consignes</Button>}
                   {accessToken && canManage && (
                     <Button tone="admin" size="small" disabled={busy} onClick={() => openRequestAction({ request })}>
@@ -255,7 +256,7 @@ export function AdminQueuePanel({
                       <div className="admin-package-row" role="row" key={deliveryPackage.id}>
                         <span role="cell" className="admin-package-recipient"><strong>{deliveryPackage.recipientName}</strong>{deliveryPackage.packageContent && <small>{deliveryPackage.packageContent}</small>}{deliveryPackage.faritra && <small>Faritra</small>}</span>
                         <span role="cell" className="admin-package-destination"><MapPin aria-hidden="true" /><span>{locationLabel(deliveryPackage.destination)}<small>{deliveryPackage.pricingZoneName ? `Zone ${deliveryPackage.pricingZoneName}` : 'Tarif non disponible'}{deliveryWindow ? ` · créneau ${deliveryWindow}` : ''}</small></span></span>
-                        <span role="cell"><ContactLinks value={deliveryPackage.contact} /></span>
+                        <span role="cell"><ContactLinks stacked value={deliveryPackage.contact} /></span>
                         <span role="cell" className="admin-package-amount"><strong>{formatAriary(deliveryPackage.amountToCollectAriary)}</strong><small>{deliveryPackage.deliveryFeeAriary != null ? `dont ${formatAriary(deliveryPackage.deliveryFeeAriary)} de livraison` : 'Tarif indisponible'}</small></span>
                         <span role="cell" className="admin-package-payment">
                           <CircleDollarSign aria-hidden="true" />

@@ -1,3 +1,4 @@
+import { SellerName } from '../SellerFacebook'
 import { useState } from 'react'
 import { updateAdminPickupDetails, type DeliveryRequest } from '../../api/admin'
 import { validContacts, normalizeContacts, CONTACTS_ERROR } from '../../parcelContacts'
@@ -29,7 +30,7 @@ export function AdminPickupDetailsDialog({ request, accessToken, onSaved, onClos
     finally { setBusy(false) }
   }
   return <ConfirmDialog title="Consignes de récupération" confirmLabel="Enregistrer les consignes" busy={busy} onClose={onClose} onConfirm={() => void save()}>
-    <p><strong>{request.pickup.label || 'Point de retrait'}</strong> · {request.ownerDisplayName}</p>
+    <p><strong>{request.pickup.label || 'Point de retrait'}</strong> · <SellerName name={request.ownerDisplayName} page={request.sellerPageName} /></p>
     <fieldset disabled={busy} style={{ border: 0, padding: 0, margin: 0 }}><PickupDetailsFields value={value} onChange={setValue} defaultContact={request.ownerPhone} /></fieldset>
     {error && <p className="client-alert client-alert--error" role="alert">{error}</p>}
   </ConfirmDialog>

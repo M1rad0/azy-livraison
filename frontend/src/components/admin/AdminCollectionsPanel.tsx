@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react'
-import { ArrowRight, CheckCheck, PackageOpen, RefreshCw } from 'lucide-react'
+import { ArrowRight, Bike, CalendarDays, CheckCheck, MapPin, PackageOpen, RefreshCw, Search, UserRound } from 'lucide-react'
 import {
   cancelAdminDeliveryPackage, getCollections, rescheduleAdminDeliveryPackage, saveCollection, toggleCollections,
   type CollectionAction, type CollectionBoard, type CollectionParcel,
 } from '../../api/admin'
 import { Button } from '../Button'
 import { ConfirmDialog } from '../ConfirmDialog'
+import { SellerName } from '../SellerFacebook'
 import { ContactLinks } from '../ParcelContacts'
 import { CourierCombobox, type CourierComboboxOption } from './CourierCombobox'
 import { antananarivoToday, errorMessage, formatDate, formatDateTime, formatTime } from './adminHelpers'
@@ -59,6 +60,7 @@ export function AdminCollectionsPanel(props: Props) {
     <header className="admin-panel__heading">
       <div><p className="admin-eyebrow">Livraisons normales</p><h2 id="collections-title">Récupérations</h2></div>
       <div className="admin-toolbar">
+        <CalendarDays aria-hidden="true" />
         <input type="date" aria-label="Jour de récupération" disabled={busy} value={date} onChange={e => {
           if (e.target.value) { setData(undefined); setError(''); setNotice(''); props.onDateChange(e.target.value) }
         }} />
@@ -142,7 +144,7 @@ function Board({ board, accessToken, date, couriers, onDispatch, busy, setBusy, 
   }
 
   return <>
-    <div className="collections__summary">
+    <div className="admin-selection-bar admin-selection-bar--automatic collections__summary">
       <div>
         <strong>{held.length} / {parcels.length} colis pris en charge</strong>
         <small>{locked ? 'Journée verrouillée par le dispatch ou la clôture' : period.closed ? 'Récupérations terminées' : date > today ? 'Journée à venir' : 'Récupérations ouvertes'}
@@ -157,45 +159,67 @@ function Board({ board, accessToken, date, couriers, onDispatch, busy, setBusy, 
     {period.closed && !!pending.length && !locked && <p className="collections__notice">
       Reprogrammez ou annulez les colis non récupérés avant le dispatch. Pour enregistrer un retrait oublié, rouvrez les récupérations.
     </p>}
-    <div className="collections__filters">
+    <div className="admin-queue-filters collections__filters">
+      <div className="admin-queue-filters__scope">
+        <span><PackageOpen aria-hidden="true" />Vue des récupérations</span>
       <div className="admin-segmented" role="group" aria-label="Vue des récupérations">
         {[false, true].map(view => <button type="button" key={String(view)} aria-pressed={inventory === view}
           className={inventory === view ? 'is-active' : ''} onClick={() => { setInventory(view); setSelected([]); setQuery('') }}>
           {view ? `Par livreur · ${held.length}` : `${remainingLabel} · ${pending.length}`}
         </button>)}
       </div>
-      <input type="search" aria-label="Filtrer les récupérations" value={query}
+      </div>
+      <label className="admin-queue-filters__search">
+        <span><Search aria-hidden="true" />Rechercher</span>
+        <input type="search" aria-label="Filtrer les récupérations" value={query}
         placeholder="Vendeur, lieu, destinataire…" onChange={e => { setQuery(e.target.value); setSelected([]) }} />
+      </label>
     </div>
-    {canCollect && !inventory && !!visible.length && <div className="collections__selection">
-      <span>{chosen.length} colis sélectionné{chosen.length === 1 ? '' : 's'}</span>
+    {canCollect && !inventory && !!visible.length && <div className="admin-selection-bar collections__selection">
+      <span><strong>{chosen.length}</strong> colis sélectionné{chosen.length === 1 ? '' : 's'}</span>
       <Button tone="admin" size="small" disabled={!chosen.length || chosen.length > 500}
         onClick={() => ask('COLLECT', chosen)}><CheckCheck />Valider la récupération</Button>
       {chosen.length > 500 && <span>Maximum 500 colis par validation.</span>}
     </div>}
     {!visible.length && <div className="admin-empty"><PackageOpen /><strong>{search ? 'Aucun résultat' :
       inventory ? 'Aucun colis pris en charge' : 'Aucun colis à récupérer'}</strong></div>}
+    <div className="admin-request-list">
     {groups.map(group => {
       const first = group[0]
       const available = group.filter(p => p.editable)
-      return <section className="collections__group" key={inventory ? first.holderId : first.requestId}>
+      return <article className="admin-request-card collections__group" key={inventory ? first.holderId : first.requestId}>
         <header>
-          <div><strong>{inventory ? first.holder : first.pickup}</strong> · {group.length} colis
-            {!inventory && <><span>{first.seller}{first.pickupTime && ' · ' + first.pickupTime.slice(0, 5)}</span>
-              <ContactLinks value={first.pickupContact} />{first.pickupNote && <span>{first.pickupNote}</span>}</>}
+          <div className="admin-request-card__identity">
+            <span aria-hidden="true">{inventory ? <Bike /> : <UserRound />}</span>
+            <div>
+              <small>{inventory ? 'Livreur' : 'Compte client'}</small>
+              <strong>{inventory ? first.holder : <SellerName name={first.seller} page={first.sellerPageName} />}</strong>
+            </div>
           </div>
-          {canCollect && !inventory && available.length > 0 && <label>
-            <input type="checkbox" checked={available.every(p => selected.includes(p.id))}
-              onChange={e => check(available, e.target.checked)} />{search ? 'Sélectionner les résultats' : 'Tout sélectionner'}
-          </label>}
+          <div className="admin-request-card__meta">
+            <strong>{group.length} colis</strong>
+            {canCollect && !inventory && available.length > 0 && <label>
+              <input type="checkbox" checked={available.every(p => selected.includes(p.id))}
+                onChange={e => check(available, e.target.checked)} />{search ? 'Sélectionner les résultats' : 'Tout sélectionner'}
+            </label>}
+          </div>
         </header>
+        {!inventory && <div className="admin-pickup-summary">
+          <MapPin aria-hidden="true" />
+          <div>
+            <small>Point de retrait{first.pickupTime && ' · ' + first.pickupTime.slice(0, 5)}</small>
+            <strong>{first.pickup}</strong>
+            {first.pickupNote && <small>{first.pickupNote}</small>}
+          </div>
+          {first.pickupContact && <small><ContactLinks stacked value={first.pickupContact} /></small>}
+        </div>}
         {group.map(p => <div className="collections__line" key={p.id}>
           <label>
             {!inventory && canCollect && p.editable && <input type="checkbox" aria-label={`Sélectionner ${p.recipient} · ${p.destination}`}
               checked={selected.includes(p.id)} onChange={e => check([p], e.target.checked)} />}
-            <span><strong>{p.destination}</strong> · {p.recipient}
+            <span><strong>{p.recipient}</strong> · {p.destination}
               {p.content && <small>{p.content}</small>}
-              {inventory && <small>{p.seller} · {p.pickup} · {p.collectedAt ? formatDateTime(p.collectedAt) : 'Déjà en possession'}</small>}
+              {inventory && <small><SellerName name={p.seller} page={p.sellerPageName} /> · {p.pickup} · {p.collectedAt ? formatDateTime(p.collectedAt) : 'Déjà en possession'}</small>}
             </span>
           </label>
           {p.editable && <div className="collections__actions">
@@ -210,8 +234,9 @@ function Board({ board, accessToken, date, couriers, onDispatch, busy, setBusy, 
             </>}
           </div>}
         </div>)}
-      </section>
+      </article>
     })}
+    </div>
 
     {decision && action && <ConfirmDialog title={labels[action]} busy={busy} confirmLabel={labels[action]}
       danger={action === 'CANCEL' || action === 'UNDO'}

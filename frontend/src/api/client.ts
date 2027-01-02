@@ -236,6 +236,7 @@ export interface DeliveryRequestRecord {
   id: string
   ownerAccountId: string
   ownerDisplayName: string
+  sellerPageName?: string | null
   ownerPhone?: string | null
   requestKind?: DeliveryRequestKind
   expressStatus?: ExpressDeliveryStatus | null

@@ -81,6 +81,22 @@ a:focus-visible {
   background: var(--lime);
 }
 
+.seller-facebook {
+  color: inherit;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+.seller-facebook .seller-facebook-icon {
+  display: inline-block;
+  vertical-align: -.21em;
+  width: 1.23em;
+  height: 1.23em;
+  margin-inline-end: .25em;
+  color: #1764b5;
+  flex: none;
+}
+a.seller-facebook:hover { color: var(--coral); }
+
 .confirm-dialog-backdrop {
   --confirm-dialog-gutter: 1.25rem;
   position: fixed;

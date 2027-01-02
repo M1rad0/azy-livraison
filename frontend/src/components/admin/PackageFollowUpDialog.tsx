@@ -1,3 +1,4 @@
+import { SellerName } from '../SellerFacebook'
 import { useId, useState } from 'react'
 import { changePackageFollowUp, type DatedOperationPackage, type PostponedPackage } from '../../api/admin'
 import { ConfirmDialog } from '../ConfirmDialog'
@@ -46,7 +47,7 @@ export function PackageFollowUpDialog(props: Props) {
     confirmLabel={toReturn ? 'Confirmer le passage en retour' : 'Confirmer le report'}
     busy={busy} confirmDisabled={disabled} onClose={onClose} onConfirm={() => void confirm()}>
     <div className="admin-follow-up">
-      <p>Destinataire : <strong>{parcel.recipientName}</strong> · Vendeur : <strong>{parcel.ownerDisplayName}</strong> · {formatDate(item.serviceDate)}</p>
+      <p>Destinataire : <strong>{parcel.recipientName}</strong> · Vendeur : <strong><SellerName name={parcel.ownerDisplayName} page={parcel.sellerPageName} /></strong> · {formatDate(item.serviceDate)}</p>
       {reportClosed ? (
         <p>Le rapport est clôturé. Les frais et les encaissements restent inchangés. Seul le suivi du colis change.</p>
       ) : (

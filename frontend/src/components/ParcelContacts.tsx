@@ -4,12 +4,13 @@ import { formatContact } from '../parcelContacts'
 import { isValidPhoneNumber, normalizePhoneNumber } from '../phone'
 import './ParcelContacts.css'
 
-export function ContactLinks({ value }: { value?: string | null }) {
+export function ContactLinks({ value, stacked = false }: { value?: string | null; stacked?: boolean }) {
   if (!value) return null
-  return <>{value.split('|').map((number, index) => isValidPhoneNumber(number)
+  const links = <>{value.split('|').map((number, index) => isValidPhoneNumber(number)
     ? <a className="parcel-contact-link" href={`tel:${normalizePhoneNumber(number)}`} key={index}
         aria-label={`Appeler le ${formatContact(number)}`} onClick={event => event.stopPropagation()}>{formatContact(number)}</a>
     : number)}</>
+  return stacked ? <span className="parcel-contact-stack">{links}</span> : links
 }
 
 export function ContactFields({ label, value, onChange, placeholder, required = false }: {

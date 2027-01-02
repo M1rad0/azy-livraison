@@ -100,6 +100,7 @@ export interface DeliveryRequest {
   id: string
   ownerAccountId: string
   ownerDisplayName: string
+  sellerPageName?: string | null
   ownerPhone?: string | null
   requestKind: DeliveryRequestKind
   expressStatus?: ExpressDeliveryStatus | null
@@ -493,6 +494,7 @@ export interface DailyOperationPackage {
   deliveryRequestId: string
   ownerAccountId: string
   ownerDisplayName: string
+  sellerPageName?: string | null
   ownerPhone?: string | null
   requestKind?: DeliveryRequestKind
   requestedDate: string
@@ -1409,6 +1411,7 @@ export function listPendingReturns(accessToken: string, query = '', signal?: Abo
 
 export interface HistoricalParcel {
   id: string; serviceDate: string; createdAt: string; kind: DeliveryRequestKind; seller: string
+  sellerPageName?: string | null
   pickup: string; pickupAddress?: string; pickupTime?: string; pickupContact?: string; pickupNote?: string
   recipient: string; contact: string; destination: string; destinationAddress?: string; comment?: string; packageContent?: string
   courier?: string; status: string; amount: number
@@ -1419,6 +1422,7 @@ export interface CollectionParcel {
   version: number
   requestId: string
   seller: string
+  sellerPageName?: string | null
   pickup: string
   pickupTime?: string | null
   pickupContact?: string | null

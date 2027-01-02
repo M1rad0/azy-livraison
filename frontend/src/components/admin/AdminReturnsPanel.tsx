@@ -1,3 +1,4 @@
+import { SellerName } from '../SellerFacebook'
 import { ContactLinks } from '../ParcelContacts'
 import { useCallback, useId, useState } from 'react'
 import { Bike, CalendarClock, CheckCircle2, Clock3, History, MapPin, PackageCheck, RefreshCw, Search } from 'lucide-react'
@@ -135,7 +136,7 @@ export function AdminReturnsPanel({ accessToken }: { accessToken: string }) {
                 </div>
                 <div>
                   <small><MapPin aria-hidden="true" />Retour au vendeur</small>
-                  <strong>{parcel.ownerDisplayName}</strong>
+                  <strong><SellerName name={parcel.ownerDisplayName} page={parcel.sellerPageName} /></strong>
                   <em>{dispatchPlaceText(parcel.pickup)}</em>
                   {contact && <em><ContactLinks value={contact} /></em>}
                 </div>
@@ -187,7 +188,7 @@ export function AdminReturnsPanel({ accessToken }: { accessToken: string }) {
         }} />}
       {selected && <ConfirmDialog title="Confirmer la remise au vendeur ?" confirmLabel="Confirmer le retour"
         busy={saving} onClose={() => setSelected(undefined)} onConfirm={() => void confirmReturn()}>
-        <p>Le colis de <strong>{selected.package.recipientName}</strong> du {formatDate(selected.serviceDate)} a bien été remis à <strong>{selected.package.ownerDisplayName}</strong> ?</p>
+        <p>Le colis de <strong>{selected.package.recipientName}</strong> du {formatDate(selected.serviceDate)} a bien été remis à <strong><SellerName name={selected.package.ownerDisplayName} page={selected.package.sellerPageName} /></strong> ?</p>
         <p>Le rappel disparaîtra des prochains briefings.</p>
         {dialogError && <p className="admin-form-error" role="alert">{dialogError}</p>}
       </ConfirmDialog>}
